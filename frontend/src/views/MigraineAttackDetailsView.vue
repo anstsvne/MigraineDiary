@@ -13,16 +13,7 @@ import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
 const route = useRoute()
 const router = useRouter()
 
-// API хранит календарные даты отдельно от необязательного времени.
-type MigraineAttackDetails = Omit<MigraineAttack, 'startAt' | 'endAt' | 'durationMinutes'> & {
-  startDate?: string | null
-  endDate?: string | null
-  startAt?: string | null
-  endAt?: string | null
-  durationMinutes?: number | null
-}
-
-const attack = ref<MigraineAttackDetails | null>(null)
+const attack = ref<MigraineAttack | null>(null)
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -62,11 +53,7 @@ function parseDateOnly(value: string | null | undefined): Date | null {
     const day = Number(dateOnlyMatch[3])
     const date = new Date(year, month - 1, day)
 
-    if (
-      date.getFullYear() !== year ||
-      date.getMonth() !== month - 1 ||
-      date.getDate() !== day
-    ) {
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
       return null
     }
 
@@ -220,7 +207,9 @@ async function loadAttack() {
   }
 }
 
-async function openEdit() { await editDialog.value?.open() }
+async function openEdit() {
+  await editDialog.value?.open()
+}
 async function onEditSaved() {
   onEditClosed()
   await loadAttack()
@@ -228,8 +217,13 @@ async function onEditSaved() {
 function onEditClosed() {
   // Ссылки старого формата /edit перенаправляются сюда с ?edit=1.
   if (route.query.edit === '1') {
-    const { edit: _edit, ...otherQuery } = route.query
-    void router.replace({ name: 'migraine-attack-details', params: { id: route.params.id }, query: otherQuery })
+    const otherQuery = { ...route.query }
+    delete otherQuery.edit
+    void router.replace({
+      name: 'migraine-attack-details',
+      params: { id: route.params.id },
+      query: otherQuery,
+    })
   }
 }
 watch(
@@ -323,7 +317,9 @@ watch(
           <h1>Приступ мигрени</h1>
           <p class="hero-date">
             <DiaryIcon name="calendar" :size="17" />
-            <span>{{ formatAttackDateRange(attack.startDate, attack.endDate, attack.startAt) }}</span>
+            <span>{{
+              formatAttackDateRange(attack.startDate, attack.endDate, attack.startAt)
+            }}</span>
           </p>
         </div>
 
@@ -402,10 +398,7 @@ watch(
       </section>
 
       <!-- Описание боли и заметки -->
-      <section
-        v-if="attack.painLocationDescription || attack.notes"
-        class="content-card"
-      >
+      <section v-if="attack.painLocationDescription || attack.notes" class="content-card">
         <div class="section-heading">
           <span class="section-icon" aria-hidden="true">
             <DiaryIcon name="history" :size="21" />
@@ -495,7 +488,11 @@ watch(
             </div>
 
             <div class="related-list">
-              <div v-for="item in attack.medications" :key="item.id" class="related-item medication-item">
+              <div
+                v-for="item in attack.medications"
+                :key="item.id"
+                class="related-item medication-item"
+              >
                 <span class="item-dot" aria-hidden="true"></span>
                 <div>
                   <strong>{{ item.name }}</strong>
@@ -516,7 +513,12 @@ watch(
         </div>
 
         <div class="action-buttons">
-          <button type="button" class="button button-primary" :disabled="deleting" @click="openEdit">
+          <button
+            type="button"
+            class="button button-primary"
+            :disabled="deleting"
+            @click="openEdit"
+          >
             Редактировать приступ
           </button>
 
@@ -583,7 +585,9 @@ watch(
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
-  transition: color .18s ease, background .18s ease;
+  transition:
+    color 0.18s ease,
+    background 0.18s ease;
 }
 
 .back-link {
@@ -607,7 +611,7 @@ watch(
   color: var(--md-muted, #796a88);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: .2px;
+  letter-spacing: 0.2px;
 }
 
 .hero-card {
@@ -633,8 +637,8 @@ watch(
   height: 210px;
   border-radius: 50%;
   background: #e9d8f6;
-  opacity: .35;
-  content: "";
+  opacity: 0.35;
+  content: '';
   pointer-events: none;
 }
 
@@ -740,7 +744,7 @@ watch(
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, #c8a4e5, #8051b7);
-  transition: width .25s ease;
+  transition: width 0.25s ease;
 }
 
 .intensity-card p {
@@ -797,7 +801,7 @@ watch(
   margin: 0;
   color: var(--md-dark, #352445);
   font-size: 18px;
-  letter-spacing: -.3px;
+  letter-spacing: -0.3px;
 }
 
 .section-heading p {
@@ -1030,7 +1034,10 @@ watch(
   font-weight: 700;
   text-decoration: none;
   cursor: pointer;
-  transition: background .18s ease, box-shadow .18s ease, border-color .18s ease;
+  transition:
+    background 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
 }
 
 .button-primary {
@@ -1055,7 +1062,7 @@ watch(
 }
 
 .button:disabled {
-  opacity: .55;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -1173,11 +1180,13 @@ watch(
   border: 3px solid #e8d8f6;
   border-top-color: var(--md-primary, #8051b7);
   border-radius: 50%;
-  animation: spin .75s linear infinite;
+  animation: spin 0.75s linear infinite;
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 950px) {
@@ -1279,9 +1288,9 @@ watch(
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    animation-duration: .01ms !important;
+    animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 </style>

@@ -17,18 +17,6 @@ import { getSymptomLabel } from '@/utils/referenceLabels'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 
 
-// API поддерживает записи только по датам: время и длительность могут отсутствовать.
-type MigraineAttackWithOptionalTime = Omit<
-  MigraineAttack,
-  'startAt' | 'endAt' | 'durationMinutes'
-> & {
-  startDate: string
-  endDate: string
-  startAt: string | null
-  endAt: string | null
-  durationMinutes: number | null
-}
-
 const route = useRoute()
 
 const view = computed(() =>
@@ -104,7 +92,7 @@ const selected = ref(today.value)
 
 const month = ref(monthStart(today.value))
 
-const attacks = ref<MigraineAttackWithOptionalTime[]>([])
+const attacks = ref<MigraineAttack[]>([])
 
 const loading = ref(true)
 
@@ -123,7 +111,7 @@ async function loadAttacks() {
 
     // поэтому календарь учитывает диапазон StartDate–EndDate целиком.
 
-    const result: MigraineAttackWithOptionalTime[] = []
+    const result: MigraineAttack[] = []
 
     let page = 1
 
@@ -132,7 +120,7 @@ async function loadAttacks() {
 
       if (request !== generation) return
 
-      result.push(...(data.items as unknown as MigraineAttackWithOptionalTime[]))
+      result.push(...data.items)
 
       if (page >= data.totalPages) break
 
@@ -155,15 +143,15 @@ onBeforeUnmount(() => {
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
 })
 
-function attackStartDate(a: MigraineAttackWithOptionalTime) {
+function attackStartDate(a: MigraineAttack) {
   return a.startDate || (a.startAt ? dateKey(new Date(a.startAt)) : '')
 }
 
-function attackEndDate(a: MigraineAttackWithOptionalTime) {
+function attackEndDate(a: MigraineAttack) {
   return a.endDate || (a.endAt ? dateKey(new Date(a.endAt)) : attackStartDate(a))
 }
 
-function intersects(a: MigraineAttackWithOptionalTime, from: string, to: string) {
+function intersects(a: MigraineAttack, from: string, to: string) {
   const start = attackStartDate(a)
   const end = attackEndDate(a)
 
@@ -222,11 +210,11 @@ function timeLabel(value: string) {
   return new Date(value).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 }
 
-function locationLabel(a: MigraineAttackWithOptionalTime) {
+function locationLabel(a: MigraineAttack) {
   return locations.find((l) => l.value === a.painLocation)?.label ?? a.painLocation
 }
 
-function attackPeriod(a: MigraineAttackWithOptionalTime) {
+function attackPeriod(a: MigraineAttack) {
   const start = attackStartDate(a)
   const end = attackEndDate(a)
 
@@ -234,7 +222,7 @@ function attackPeriod(a: MigraineAttackWithOptionalTime) {
   return start === end ? dateLabel(start) : `${dateLabel(start)} — ${dateLabel(end)}`
 }
 
-function attackTimeLabel(a: MigraineAttackWithOptionalTime) {
+function attackTimeLabel(a: MigraineAttack) {
   const start = a.startAt ? timeLabel(a.startAt) : ''
   const end = a.endAt ? timeLabel(a.endAt) : ''
 
@@ -244,11 +232,11 @@ function attackTimeLabel(a: MigraineAttackWithOptionalTime) {
   return 'Время не указано'
 }
 
-function attackDurationLabel(a: MigraineAttackWithOptionalTime) {
+function attackDurationLabel(a: MigraineAttack) {
   return a.durationMinutes == null ? 'Длительность не рассчитана' : duration(a.durationMinutes)
 }
 
-function averageDuration(items: MigraineAttackWithOptionalTime[]) {
+function averageDuration(items: MigraineAttack[]) {
   const values = items
     .map((a) => a.durationMinutes)
     .filter((value): value is number => value != null && Number.isFinite(value))

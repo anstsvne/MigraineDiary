@@ -224,6 +224,17 @@ function updateMedication(index: number, changes: Partial<AttackMedicationReques
   )
 }
 
+function changeMedication(index: number, event: Event) {
+  const medicationId = readValue(event)
+  if (props.medications[index]?.medicationId === medicationId) return
+
+  // Это новый приём: нельзя переиспользовать ID и эффективность старого.
+  updateMedication(index, {
+    medicationId,
+    id: null,
+    effectiveness: 'NotAssessed',
+  })
+}
 function updateMedicationDate(index: number, event: Event) {
   const value = readValue(event)
 
@@ -424,11 +435,7 @@ onMounted(() => {
             :id="`medication-${index}`"
             :value="medication.medicationId"
             :disabled="disabled"
-            @change="
-              updateMedication(index, {
-                medicationId: readValue($event),
-              })
-            "
+            @change="changeMedication(index, $event)"
           >
             <option v-for="option in medicationOptions" :key="option.id" :value="option.id">
               {{ option.name }}

@@ -2,36 +2,28 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 
-import { apiRequest } from '@/api/http'
+import { getMigraineAttacks } from '@/api/migraineAttacks'
 
 import { getSymptoms, getTriggers, getMedications } from '@/api/references'
 
 import { getSymptomLabel, getTriggerLabel } from '@/utils/referenceLabels'
 
-import type { MigraineAttack, PainLocation } from '@/types/migraineAttack'
+import type { MigraineAttack, MigraineAttackFilter, PainLocation } from '@/types/migraineAttack'
 
 import type { Symptom, Trigger, Medication } from '@/types/reference'
 
-// Тип ответа сервера
-interface PagedAttacksResponse {
-  items: MigraineAttack[]
-  page: number
-  pageSize: number
-  totalCount: number
-  totalPages: number
-}
-
-// Параметры поиска приступов
-interface AttackSearchFilters {
-  fromDate?: string
-  toDate?: string
-  minIntensity?: number
-  maxIntensity?: number
-  painLocation?: PainLocation
-  symptomId?: string
-  triggerId?: string
-  medicationId?: string
-}
+// Используем единый контракт фильтрации запросов.
+type AttackSearchFilters = Pick<
+  MigraineAttackFilter,
+  | 'fromDate'
+  | 'toDate'
+  | 'minIntensity'
+  | 'maxIntensity'
+  | 'painLocation'
+  | 'symptomId'
+  | 'triggerId'
+  | 'medicationId'
+>
 
 // История приступов
 const attacks = ref<MigraineAttack[]>([])
@@ -220,50 +212,9 @@ function buildFilters(): AttackSearchFilters {
   return filters
 }
 
-// Все параметры запроса явно передаются серверу
-async function fetchAttacks(
-  filters: AttackSearchFilters,
-  page: number,
-  size: number,
-): Promise<PagedAttacksResponse> {
-  const params = new URLSearchParams()
-
-  params.set('page', String(page))
-  params.set('pageSize', String(size))
-
-  if (filters.fromDate) {
-    params.set('fromDate', filters.fromDate)
-  }
-
-  if (filters.toDate) {
-    params.set('toDate', filters.toDate)
-  }
-
-  if (filters.minIntensity !== undefined) {
-    params.set('minIntensity', String(filters.minIntensity))
-  }
-
-  if (filters.maxIntensity !== undefined) {
-    params.set('maxIntensity', String(filters.maxIntensity))
-  }
-
-  if (filters.painLocation) {
-    params.set('painLocation', filters.painLocation)
-  }
-
-  if (filters.symptomId) {
-    params.set('symptomId', filters.symptomId)
-  }
-
-  if (filters.triggerId) {
-    params.set('triggerId', filters.triggerId)
-  }
-
-  if (filters.medicationId) {
-    params.set('medicationId', filters.medicationId)
-  }
-
-  return apiRequest<PagedAttacksResponse>(`/migraine-attacks?${params.toString()}`)
+// Список и фильтры используют общий API-клиент.
+function fetchAttacks(filters: AttackSearchFilters, page: number, size: number) {
+  return getMigraineAttacks({ ...filters, page, pageSize: size })
 }
 
 let latestRequestId = 0
