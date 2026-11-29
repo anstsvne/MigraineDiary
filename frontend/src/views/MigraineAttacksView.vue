@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 
 import { apiRequest } from '@/api/http'
 
@@ -22,8 +23,8 @@ interface PagedAttacksResponse {
 
 // Параметры поиска приступов
 interface AttackSearchFilters {
-  from?: string
-  to?: string
+  fromDate?: string
+  toDate?: string
   minIntensity?: number
   maxIntensity?: number
   painLocation?: PainLocation
@@ -78,6 +79,8 @@ const painLocations: Record<PainLocation, string> = {
 }
 
 const hasActiveFilters = computed(() => Object.keys(activeFilters.value).length > 0)
+const activeFilterCount = computed(() => Object.keys(activeFilters.value).length)
+const filtersExpanded = ref(true)
 
 // Сортировка справочников по русским названиям
 const sortedSymptoms = computed(() =>
@@ -96,14 +99,42 @@ const sortedMedications = computed(() =>
   [...medicationOptions.value].sort((a, b) => a.name.localeCompare(b.name, 'ru')),
 )
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value))
+// Даты без точного времени форматируем в UTC, чтобы не смещать календарный день.
+const dateOnlyFormatter = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+// При наличии точного времени сохраняем прежнее отображение в часовом поясе пользователя.
+const dateTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+function formatAttackMoment(dateOnly: string, timestamp: string | null): string {
+  if (timestamp) {
+    const exactDateTime = new Date(timestamp)
+    if (!Number.isNaN(exactDateTime.getTime())) {
+      return dateTimeFormatter.format(exactDateTime)
+    }
+  }
+
+  // startDate/endDate приходят из API как YYYY-MM-DD. Не используем
+  // new Date(dateOnly) без явного UTC-форматирования.
+  const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(dateOnly)
+    ? new Date(`${dateOnly}T00:00:00Z`)
+    : new Date(dateOnly)
+
+  if (Number.isNaN(calendarDate.getTime())) {
+    return 'Дата не указана'
+  }
+
+  return `${dateOnlyFormatter.format(calendarDate)} · Время не указано`
 }
 
 function formatDuration(minutes: number): string {
@@ -123,15 +154,6 @@ function getIntensityClass(intensity: number): string {
   if (intensity <= 3) return 'intensity-low'
   if (intensity <= 6) return 'intensity-medium'
   return 'intensity-high'
-}
-
-// Начало и конец выбранного дня
-function startOfDay(value: string): string {
-  return new Date(`${value}T00:00:00`).toISOString()
-}
-
-function endOfDay(value: string): string {
-  return new Date(`${value}T23:59:59.999`).toISOString()
 }
 
 // Загрузка справочников
@@ -161,12 +183,14 @@ async function loadReferences() {
 function buildFilters(): AttackSearchFilters {
   const filters: AttackSearchFilters = {}
 
+  // Передаём даты в формате YYYY-MM-DD. Новый API проверяет
+  // пересечение календарных интервалов приступа и фильтра.
   if (filterDraft.from) {
-    filters.from = startOfDay(filterDraft.from)
+    filters.fromDate = filterDraft.from
   }
 
   if (filterDraft.to) {
-    filters.to = endOfDay(filterDraft.to)
+    filters.toDate = filterDraft.to
   }
 
   if (typeof filterDraft.minIntensity === 'number') {
@@ -207,12 +231,12 @@ async function fetchAttacks(
   params.set('page', String(page))
   params.set('pageSize', String(size))
 
-  if (filters.from) {
-    params.set('from', filters.from)
+  if (filters.fromDate) {
+    params.set('fromDate', filters.fromDate)
   }
 
-  if (filters.to) {
-    params.set('to', filters.to)
+  if (filters.toDate) {
+    params.set('toDate', filters.toDate)
   }
 
   if (filters.minIntensity !== undefined) {
@@ -340,182 +364,148 @@ onMounted(() => {
 
 <template>
   <div class="attacks-page">
-    <header class="page-header">
-      <div>
-        <span class="eyebrow">ДНЕВНИК ЗДОРОВЬЯ</span>
-
-        <h1>Дневник приступов</h1>
-
-        <p>
-          История приступов мигрени, их продолжительность, интенсивность и сопутствующие симптомы.
-        </p>
-      </div>
-
-      <RouterLink to="/migraine-attacks/new" class="add-button"> + Добавить приступ </RouterLink>
+    <header class="page-heading">
+      <p class="eyebrow">ЛИЧНЫЙ ДНЕВНИК</p>
+      <h1>История приступов</h1>
+      <p class="page-subtitle">
+        Все записи о мигрени, самочувствии и возможных причинах приступов.
+      </p>
     </header>
 
-    <!-- Фильтры -->
-    <section class="filters-panel">
-      <div class="filters-heading">
-        <h2>Фильтры</h2>
+    <section class="filters-panel panel" aria-label="Фильтры истории приступов">
+      <button
+        type="button"
+        class="filter-toggle"
+        :aria-expanded="filtersExpanded"
+        aria-controls="history-filter-content"
+        @click="filtersExpanded = !filtersExpanded"
+      >
+        <span class="filter-heading">
+          <span class="filter-symbol" aria-hidden="true"><DiaryIcon name="chart" :size="21" /></span>
+          <span class="filter-heading-text">
+            <strong>Фильтры</strong>
+            <small>Найдите записи по дате, интенсивности и другим параметрам</small>
+          </span>
+        </span>
+        <span class="filter-toggle-end">
+          <span v-if="activeFilterCount" class="filter-count">Активно: {{ activeFilterCount }}</span>
+          <span class="toggle-label">{{ filtersExpanded ? 'Свернуть' : 'Развернуть' }}</span>
+          <DiaryIcon name="right" :size="20" class="toggle-chevron" :class="{ expanded: filtersExpanded }" />
+        </span>
+      </button>
 
-        <p>Выберите параметры для поиска приступов.</p>
-      </div>
+      <div id="history-filter-content" v-show="filtersExpanded" class="filter-content">
+        <form @submit.prevent="applyFilters">
+          <div class="filters-grid">
+            <div class="filter-field">
+              <label for="filter-from">Дата с</label>
+              <input id="filter-from" v-model="filterDraft.from" type="date" />
+            </div>
 
-      <form @submit.prevent="applyFilters">
-        <div class="filters-grid">
-          <div class="filter-field">
-            <label for="filter-from">Дата с</label>
+            <div class="filter-field">
+              <label for="filter-to">Дата по</label>
+              <input id="filter-to" v-model="filterDraft.to" type="date" />
+            </div>
 
-            <input id="filter-from" v-model="filterDraft.from" type="date" />
-          </div>
+            <div class="filter-field">
+              <label for="filter-min-intensity">Интенсивность от</label>
+              <select id="filter-min-intensity" v-model.number="filterDraft.minIntensity">
+                <option value="">Любая</option>
+                <option v-for="level in 10" :key="level" :value="level">{{ level }}</option>
+              </select>
+            </div>
 
-          <div class="filter-field">
-            <label for="filter-to">Дата по</label>
+            <div class="filter-field">
+              <label for="filter-max-intensity">Интенсивность до</label>
+              <select id="filter-max-intensity" v-model.number="filterDraft.maxIntensity">
+                <option value="">Любая</option>
+                <option v-for="level in 10" :key="level" :value="level">{{ level }}</option>
+              </select>
+            </div>
 
-            <input id="filter-to" v-model="filterDraft.to" type="date" />
-          </div>
+            <div class="filter-field location-filter">
+              <label for="filter-location">Локализация боли</label>
+              <select id="filter-location" v-model="filterDraft.painLocation">
+                <option value="">Любая локализация</option>
+                <option v-for="(label, value) in painLocations" :key="value" :value="value">
+                  {{ label }}
+                </option>
+              </select>
+            </div>
 
-          <div class="filter-field">
-            <label for="filter-min-intensity"> Интенсивность от </label>
-
-            <select id="filter-min-intensity" v-model.number="filterDraft.minIntensity">
-              <option value="">Любая</option>
-
-              <option v-for="level in 10" :key="level" :value="level">
-                {{ level }}
-              </option>
-            </select>
-          </div>
-
-          <div class="filter-field">
-            <label for="filter-max-intensity"> Интенсивность до </label>
-
-            <select id="filter-max-intensity" v-model.number="filterDraft.maxIntensity">
-              <option value="">Любая</option>
-
-              <option v-for="level in 10" :key="level" :value="level">
-                {{ level }}
-              </option>
-            </select>
-          </div>
-
-          <div class="filter-field location-filter">
-            <label for="filter-location"> Локализация боли </label>
-
-            <select id="filter-location" v-model="filterDraft.painLocation">
-              <option value="">Любая локализация</option>
-
-              <option v-for="(label, value) in painLocations" :key="value" :value="value">
-                {{ label }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Новый фильтр: симптомы -->
-          <div class="filter-field">
-            <label for="filter-symptom"> Симптом </label>
-
-            <select
-              id="filter-symptom"
-              v-model="filterDraft.symptomId"
-              :disabled="referencesLoading || !!referencesError"
-            >
-              <option value="">Любой симптом</option>
-
-              <option v-for="symptom in sortedSymptoms" :key="symptom.id" :value="symptom.id">
-                {{ getSymptomLabel(symptom.name) }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Новый фильтр: триггеры -->
-          <div class="filter-field">
-            <label for="filter-trigger"> Триггер </label>
-
-            <select
-              id="filter-trigger"
-              v-model="filterDraft.triggerId"
-              :disabled="referencesLoading || !!referencesError"
-            >
-              <option value="">Любой триггер</option>
-
-              <option v-for="trigger in sortedTriggers" :key="trigger.id" :value="trigger.id">
-                {{ getTriggerLabel(trigger.name) }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Новый фильтр: препараты -->
-          <div class="filter-field">
-            <label for="filter-medication"> Препарат </label>
-
-            <select
-              id="filter-medication"
-              v-model="filterDraft.medicationId"
-              :disabled="referencesLoading || !!referencesError"
-            >
-              <option value="">Любой препарат</option>
-
-              <option
-                v-for="medication in sortedMedications"
-                :key="medication.id"
-                :value="medication.id"
+            <div class="filter-field">
+              <label for="filter-symptom">Симптом</label>
+              <select
+                id="filter-symptom"
+                v-model="filterDraft.symptomId"
+                :disabled="referencesLoading || !!referencesError"
               >
-                {{ medication.name }}
-              </option>
-            </select>
+                <option value="">Любой симптом</option>
+                <option v-for="symptom in sortedSymptoms" :key="symptom.id" :value="symptom.id">
+                  {{ getSymptomLabel(symptom.name) }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filter-field">
+              <label for="filter-trigger">Триггер</label>
+              <select
+                id="filter-trigger"
+                v-model="filterDraft.triggerId"
+                :disabled="referencesLoading || !!referencesError"
+              >
+                <option value="">Любой триггер</option>
+                <option v-for="trigger in sortedTriggers" :key="trigger.id" :value="trigger.id">
+                  {{ getTriggerLabel(trigger.name) }}
+                </option>
+              </select>
+            </div>
+
+            <div class="filter-field">
+              <label for="filter-medication">Препарат</label>
+              <select
+                id="filter-medication"
+                v-model="filterDraft.medicationId"
+                :disabled="referencesLoading || !!referencesError"
+              >
+                <option value="">Любой препарат</option>
+                <option v-for="medication in sortedMedications" :key="medication.id" :value="medication.id">
+                  {{ medication.name }}
+                </option>
+              </select>
+            </div>
           </div>
-        </div>
 
-        <p v-if="referencesLoading" class="reference-state" role="status">
-          Загрузка справочников...
-        </p>
+          <p v-if="referencesLoading" class="reference-state" role="status">Загрузка справочников...</p>
 
-        <div v-if="referencesError" class="filter-error" role="alert">
-          <p>{{ referencesError }}</p>
+          <div v-if="referencesError" class="filter-error" role="alert">
+            <p>{{ referencesError }}</p>
+            <button type="button" class="secondary-button" :disabled="referencesLoading" @click="loadReferences">
+              Повторить загрузку справочников
+            </button>
+          </div>
 
-          <button
-            type="button"
-            class="secondary-button"
-            :disabled="referencesLoading"
-            @click="loadReferences"
-          >
-            Повторить загрузку справочников
-          </button>
-        </div>
+          <p v-if="filterError" class="filter-error" role="alert">{{ filterError }}</p>
 
-        <div v-if="filterError" class="filter-error" role="alert">
-          {{ filterError }}
-        </div>
-
-        <div class="filter-actions">
-          <button type="button" class="reset-button" @click="resetFilters">Сбросить</button>
-
-          <button type="submit" class="apply-button">Применить фильтры</button>
-        </div>
-      </form>
+          <div class="filter-actions">
+            <button type="button" class="secondary-button reset-button" @click="resetFilters">
+              Сбросить
+            </button>
+            <button type="submit" class="primary-button">Применить фильтры</button>
+          </div>
+        </form>
+      </div>
     </section>
 
-    <!-- Сводка -->
     <div class="list-toolbar">
-      <div class="summary">
-        <span>
-          {{ hasActiveFilters ? 'Найдено записей' : 'Всего записей' }}
-        </span>
-
+      <div class="summary" aria-live="polite">
+        <span>{{ hasActiveFilters ? 'Найдено записей' : 'Всего приступов' }}</span>
         <strong>{{ totalCount }}</strong>
       </div>
 
       <div class="page-size-field">
-        <label for="page-size"> Записей на странице </label>
-
-        <select
-          id="page-size"
-          v-model.number="pageSize"
-          :disabled="loading"
-          @change="changePageSize"
-        >
+        <label for="page-size">Записей на странице</label>
+        <select id="page-size" v-model.number="pageSize" :disabled="loading" @change="changePageSize">
           <option :value="5">5</option>
           <option :value="10">10</option>
           <option :value="20">20</option>
@@ -523,84 +513,75 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Загрузка -->
-    <div v-if="loading" class="state-panel" role="status">
-      <div class="spinner"></div>
-
-      <h2>Загрузка приступов</h2>
-
-      <p>Получаем данные из дневника...</p>
+    <div v-if="loading" class="state-panel panel" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <h2>Загружаем историю</h2>
+      <p>Получаем ваши записи из дневника...</p>
     </div>
 
-    <!-- Ошибка -->
-    <div v-else-if="errorMessage" class="state-panel error-panel" role="alert">
+    <div v-else-if="errorMessage" class="state-panel panel error-panel" role="alert">
+      <div class="state-icon" aria-hidden="true">!</div>
       <h2>Не удалось загрузить записи</h2>
-
       <p>{{ errorMessage }}</p>
-
       <button type="button" class="secondary-button" @click="loadAttacks">Повторить попытку</button>
     </div>
 
-    <!-- Пустой список -->
-    <div v-else-if="attacks.length === 0" class="state-panel">
-      <div class="empty-icon">✦</div>
-
+    <div v-else-if="attacks.length === 0" class="state-panel panel">
+      <div class="state-icon" aria-hidden="true"><DiaryIcon name="brain" :size="32" /></div>
       <template v-if="hasActiveFilters">
         <h2>Приступы не найдены</h2>
-
-        <p>По выбранным фильтрам записей нет. Попробуйте изменить условия поиска.</p>
-
-        <button type="button" class="secondary-button" @click="resetFilters">
-          Сбросить фильтры
-        </button>
+        <p>По выбранным условиям записей нет. Попробуйте изменить фильтры.</p>
+        <button type="button" class="secondary-button" @click="resetFilters">Сбросить фильтры</button>
       </template>
-
       <template v-else>
         <h2>Записей пока нет</h2>
-
-        <p>Здесь появятся ваши приступы мигрени после добавления первой записи.</p>
+        <p>Когда вы отметите первый приступ в календаре, он появится здесь.</p>
       </template>
     </div>
 
-    <!-- Карточки приступов -->
     <template v-else>
       <div class="attacks-list">
-        <article v-for="attack in attacks" :key="attack.id" class="attack-card">
+        <RouterLink
+          v-for="attack in attacks"
+          :key="attack.id"
+          :to="{ name: 'migraine-attack-details', params: { id: attack.id } }"
+          class="attack-card panel attack-card-link"
+          :aria-label="`Подробности приступа: ${formatAttackMoment(attack.startDate, attack.startAt)}, боль ${attack.intensity} из 10`"
+        >
           <div class="attack-top">
-            <div>
-              <span class="card-label"> НАЧАЛО ПРИСТУПА </span>
-
-              <h2>{{ formatDate(attack.startAt) }}</h2>
+            <div class="attack-heading-group">
+              <div class="attack-icon" aria-hidden="true"><DiaryIcon name="brain" :size="24" /></div>
+              <div class="attack-title">
+                <p class="card-label">Начало приступа</p>
+                <h2>{{ formatAttackMoment(attack.startDate, attack.startAt) }}</h2>
+              </div>
             </div>
-
             <span class="intensity-badge" :class="getIntensityClass(attack.intensity)">
-              Интенсивность {{ attack.intensity }}/10
+              {{ attack.intensity }}/10 <span>боль</span>
             </span>
           </div>
 
           <div class="attack-details">
             <div class="detail">
-              <span>Окончание</span>
-
-              <strong>
-                {{ formatDate(attack.endAt) }}
-              </strong>
+              <div class="detail-icon" aria-hidden="true"><DiaryIcon name="calendar" :size="18" /></div>
+              <div>
+                <span>Окончание</span>
+                <strong>{{ formatAttackMoment(attack.endDate, attack.endAt) }}</strong>
+              </div>
             </div>
-
             <div class="detail">
-              <span>Продолжительность</span>
-
-              <strong>
-                {{ formatDuration(attack.durationMinutes) }}
-              </strong>
+              <div class="detail-icon" aria-hidden="true"><DiaryIcon name="clock" :size="18" /></div>
+              <div>
+                <span>Продолжительность</span>
+                <strong>{{ attack.durationMinutes == null ? 'Не рассчитана' : formatDuration(attack.durationMinutes) }}</strong>
+              </div>
             </div>
-
             <div class="detail">
-              <span>Локализация боли</span>
-
-              <strong>
-                {{ painLocations[attack.painLocation] ?? attack.painLocation }}
-              </strong>
+              <div class="detail-icon" aria-hidden="true"><DiaryIcon name="brain" :size="18" /></div>
+              <div>
+                <span>Локализация боли</span>
+                <strong>{{ painLocations[attack.painLocation] ?? attack.painLocation }}</strong>
+              </div>
             </div>
           </div>
 
@@ -608,56 +589,38 @@ onMounted(() => {
             {{ attack.painLocationDescription }}
           </p>
 
-          <p v-if="attack.notes" class="notes">
-            {{ attack.notes }}
-          </p>
+          <div v-if="attack.notes" class="notes">
+            <span class="info-label">Заметки</span>
+            <p>{{ attack.notes }}</p>
+          </div>
 
-          <!-- Связанные данные -->
           <div
             v-if="attack.symptoms.length || attack.triggers.length || attack.medications.length"
             class="additional-info"
           >
-            <div v-if="attack.symptoms.length">
+            <div v-if="attack.symptoms.length" class="related-row">
               <span class="info-label">Симптомы</span>
-
-              <p>
-                {{ attack.symptoms.map((item) => getSymptomLabel(item.name)).join(', ') }}
-              </p>
+              <p>{{ attack.symptoms.map((item) => getSymptomLabel(item.name)).join(', ') }}</p>
             </div>
-
-            <div v-if="attack.triggers.length">
+            <div v-if="attack.triggers.length" class="related-row">
               <span class="info-label">Триггеры</span>
-
-              <p>
-                {{ attack.triggers.map((item) => getTriggerLabel(item.name)).join(', ') }}
-              </p>
+              <p>{{ attack.triggers.map((item) => getTriggerLabel(item.name)).join(', ') }}</p>
             </div>
-
-            <div v-if="attack.medications.length">
+            <div v-if="attack.medications.length" class="related-row">
               <span class="info-label">Препараты</span>
-
-              <p>
-                {{ attack.medications.map((item) => item.name).join(', ') }}
-              </p>
+              <p>{{ attack.medications.map((item) => item.name).join(', ') }}</p>
             </div>
           </div>
 
           <div class="card-footer">
-            <RouterLink
-              :to="{
-                name: 'migraine-attack-details',
-                params: { id: attack.id },
-              }"
-              class="details-link"
-            >
+            <span class="details-link" aria-hidden="true">
               Подробнее о приступе
-              <span aria-hidden="true">→</span>
-            </RouterLink>
+              <DiaryIcon name="right" :size="18" />
+            </span>
           </div>
-        </article>
+        </RouterLink>
       </div>
 
-      <!-- Пагинация -->
       <nav v-if="totalPages > 1" class="pagination" aria-label="Страницы истории приступов">
         <button
           type="button"
@@ -665,521 +628,286 @@ onMounted(() => {
           :disabled="currentPage === 1 || loading"
           @click="changePage(currentPage - 1)"
         >
-          ← Назад
+          <DiaryIcon name="left" :size="17" /> Назад
         </button>
-
-        <span> Страница {{ currentPage }} из {{ totalPages }} </span>
-
+        <span>Страница {{ currentPage }} из {{ totalPages }}</span>
         <button
           type="button"
           class="secondary-button"
           :disabled="currentPage === totalPages || loading"
           @click="changePage(currentPage + 1)"
         >
-          Вперёд →
+          Вперёд <DiaryIcon name="right" :size="17" />
         </button>
       </nav>
     </template>
   </div>
 </template>
 
+
 <style scoped>
 .attacks-page {
   width: 100%;
+  max-width: 1100px;
+  margin-inline: auto;
+  min-width: 0;
+  color: var(--md-dark, #352445);
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 24px;
-  margin-bottom: 28px;
-}
-
+.page-heading { margin-bottom: 27px; }
 .eyebrow {
-  color: #6554bc;
+  margin: 0;
+  color: var(--md-primary, #8051b7);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 1.5px;
+}
+.page-heading h1 {
+  margin: 6px 0 7px;
+  font-size: clamp(29px, 4vw, 40px);
+  font-weight: 750;
+  letter-spacing: -1.3px;
+  line-height: 1.2;
+}
+.page-subtitle {
+  margin: 0;
+  color: var(--md-muted, #796a88);
+  line-height: 1.6;
+  font-size: 15px;
+}
+.panel {
+  min-width: 0;
+  background: var(--md-card, #fff);
+  border: 1px solid var(--md-border, #e6d9ef);
+  border-radius: 24px;
+  box-shadow: 0 5px 20px #4b2c7010;
+}
+
+/* Фильтрация */
+.filters-panel { margin-bottom: 22px; overflow: hidden; }
+.filter-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  border: 0;
+  padding: 21px 24px;
+  text-align: left;
+  color: var(--md-dark, #352445);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.filter-toggle:hover { background: #faf6fdf0; }
+.filter-heading, .filter-toggle-end { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.filter-heading-text { display: grid; gap: 3px; min-width: 0; }
+.filter-heading-text strong { font-size: 18px; font-weight: 750; }
+.filter-heading-text small { font-size: 12px; color: var(--md-muted, #796a88); line-height: 1.5; }
+.filter-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 43px;
+  height: 43px;
+  border-radius: 15px;
+  color: var(--md-primary, #8051b7);
+  background: var(--md-soft, #f3e7fb);
+}
+.toggle-label { color: var(--md-primary, #8051b7); font-size: 13px; font-weight: 650; white-space: nowrap; }
+.toggle-chevron { color: var(--md-primary, #8051b7); transition: transform .18s ease; flex-shrink: 0; }
+.toggle-chevron.expanded { transform: rotate(90deg); }
+.filter-count {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #efe3fa;
+  color: #7448a8;
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 1px;
-}
-
-h1 {
-  margin: 12px 0;
-  font-size: clamp(26px, 3vw, 36px);
-  line-height: 1.25;
-}
-
-.page-header p {
-  max-width: 650px;
-  color: #737b8e;
-  line-height: 1.65;
-}
-
-.add-button {
-  display: inline-block;
-  padding: 13px 20px;
-  color: white;
-  background: #6554bc;
-  border: none;
-  border-radius: 10px;
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
   white-space: nowrap;
 }
-
-.add-button:hover {
-  background: #5140a8;
-}
-
-/* Фильтры */
-
-.filters-panel {
-  margin-bottom: 24px;
-  padding: 28px;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
-}
-
-.filters-heading {
-  margin-bottom: 24px;
-}
-
-.filters-heading h2 {
-  margin: 0 0 8px;
-  color: #252e45;
-  font-size: 21px;
-}
-
-.filters-heading p {
-  margin: 0;
-  color: #737b8e;
-  line-height: 1.6;
-}
-
+.filter-content { padding: 22px 24px 24px; border-top: 1px solid var(--md-border, #e6d9ef); }
 .filters-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  gap: 18px 16px;
 }
-
-.filter-field {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+.filter-field { display: flex; flex-direction: column; min-width: 0; gap: 8px; }
+.filter-field label, .page-size-field label {
+  color: var(--md-muted, #796a88);
+  font-size: 12px;
+  font-weight: 650;
 }
-
-.filter-field label,
-.page-size-field label {
-  color: #596377;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.filter-field input,
-.filter-field select,
-.page-size-field select {
-  width: 100%;
+.filter-field input, .filter-field select, .page-size-field select {
+  display: block;
+  box-sizing: border-box;
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid #d9ddea;
-  border-radius: 10px;
-  background: #fff;
-  color: #252e45;
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 13px;
+  background: #fffafd;
+  color: var(--md-dark, #352445);
+  border: 1px solid var(--md-border, #e6d9ef);
+  border-radius: 13px;
   font: inherit;
-}
-
-.filter-field input:focus,
-.filter-field select:focus,
-.page-size-field select:focus {
-  outline: 2px solid #c5baf9;
-  outline-offset: 1px;
-}
-
-.filter-field select:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.location-filter {
-  grid-column: span 2;
-}
-
-.reference-state {
-  margin-top: 18px;
-  color: #737b8e;
   font-size: 14px;
+  transition: border-color .15s, box-shadow .15s;
 }
-
+.filter-field input:focus-visible, .filter-field select:focus-visible, .page-size-field select:focus-visible {
+  outline: 2px solid #b78ada;
+  outline-offset: 2px;
+}
+.filter-field select:disabled { opacity: .55; cursor: not-allowed; }
+.location-filter { grid-column: span 2; }
+.reference-state { margin: 16px 0 0; color: var(--md-muted, #796a88); font-size: 13px; }
 .filter-error {
-  margin-top: 18px;
-  padding: 14px 18px;
-  border: 1px solid #f3c3c3;
-  border-radius: 10px;
-  background: #fff1f1;
-  color: #ba3232;
-  line-height: 1.5;
-}
-
-.filter-error p {
-  margin: 0 0 12px;
-}
-
-.filter-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 24px;
-}
-
-.apply-button,
-.reset-button {
-  padding: 12px 18px;
-  border-radius: 10px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.apply-button {
-  color: white;
-  background: #6554bc;
-  border: 1px solid #6554bc;
-}
-
-.apply-button:hover {
-  background: #5140a8;
-}
-
-.reset-button {
-  color: #6554bc;
-  background: white;
-  border: 1px solid #ded9f5;
-}
-
-.reset-button:hover {
-  background: #f0edfc;
-}
-
-/* Сводка */
-
-.list-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 20px;
-  margin-bottom: 24px;
-}
-
-.summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 28px;
-  min-width: 240px;
-  padding: 20px 24px;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 14px;
-}
-
-.summary span {
-  color: #737b8e;
-}
-
-.summary strong {
-  color: #44368e;
-  font-size: 28px;
-}
-
-.page-size-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-size-field select {
-  width: 85px;
-}
-
-/* Карточки */
-
-.attacks-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.attack-card {
-  padding: 26px;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
-}
-
-.attack-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 20px;
-  margin-bottom: 24px;
-}
-
-.card-label,
-.info-label {
-  color: #8a90a2;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.attack-card h2 {
-  margin: 8px 0 0;
-  font-size: 20px;
-}
-
-.intensity-badge {
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.intensity-low {
-  background: #e8f6ee;
-  color: #268453;
-}
-
-.intensity-medium {
-  background: #fff3db;
-  color: #a96c09;
-}
-
-.intensity-high {
-  background: #fde9e9;
-  color: #c24141;
-}
-
-.attack-details {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.detail span {
-  color: #8a90a2;
+  margin: 18px 0 0;
+  padding: 13px 15px;
+  color: #872e55;
+  background: #fff0f5;
+  border: 1px solid #f4cbdd;
+  border-radius: 12px;
   font-size: 13px;
-}
-
-.detail strong {
-  color: #252e45;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.description,
-.notes {
-  margin: 20px 0 0;
-  color: #596377;
-  line-height: 1.65;
-}
-
-.notes {
-  padding: 16px;
-  background: #f7f7fb;
-  border-radius: 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.additional-info {
-  display: grid;
-  gap: 14px;
-  margin-top: 22px;
-  padding-top: 20px;
-  border-top: 1px solid #e9eaf0;
-}
-
-.additional-info p {
-  margin: 6px 0 0;
-  color: #596377;
   line-height: 1.5;
 }
-
-.card-footer {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px solid #e9eaf0;
-}
-
-.details-link {
+.filter-error p { margin: 0 0 10px; }
+.filter-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+.primary-button, .secondary-button {
   display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: #6554bc;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.details-link:hover {
-  text-decoration: underline;
-}
-
-.details-link span {
-  font-size: 19px;
-}
-
-/* Состояния */
-
-.state-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 64px 24px;
-  text-align: center;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
-}
-
-.state-panel h2 {
-  margin: 14px 0 8px;
-  font-size: 22px;
-}
-
-.state-panel p {
-  max-width: 440px;
-  color: #737b8e;
-  line-height: 1.6;
-}
-
-.empty-icon {
-  color: #6554bc;
-  font-size: 44px;
-}
-
-.error-panel h2 {
-  color: #b33b3b;
-}
-
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid #eeebfc;
-  border-top-color: #6554bc;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Пагинация */
-
-.pagination {
-  display: flex;
   justify-content: center;
   align-items: center;
-  gap: 20px;
-  margin-top: 28px;
-}
-
-.pagination span {
-  color: #737b8e;
-  font-size: 14px;
-  text-align: center;
-}
-
-.secondary-button {
-  padding: 10px 16px;
-  border: 1px solid #ded9f5;
-  border-radius: 10px;
-  background: #fff;
-  color: #6554bc;
+  gap: 7px;
+  min-height: 44px;
+  padding: 11px 19px;
   font: inherit;
+  font-weight: 650;
   font-size: 14px;
-  font-weight: 600;
+  border-radius: 999px;
   cursor: pointer;
+  transition: background .15s, box-shadow .15s;
+}
+.primary-button { color: #fff; background: linear-gradient(100deg, #9c70cd, #7548ad); border: 0; }
+.primary-button:hover { box-shadow: 0 5px 15px #8e59b52f; }
+.secondary-button { color: var(--md-primary, #8051b7); border: 1px solid var(--md-border, #e6d9ef); background: #fff; }
+.secondary-button:hover:not(:disabled) { background: var(--md-soft, #f3e7fb); }
+.secondary-button:disabled { opacity: .5; cursor: not-allowed; }
+.primary-button:focus-visible, .secondary-button:focus-visible, .filter-toggle:focus-visible, .details-link:focus-visible { outline: 2px solid #8453b7; outline-offset: 3px; }
+
+/* Результаты */
+.list-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin: 0 0 18px; }
+.summary { display: inline-flex; align-items: center; gap: 13px; padding: 13px 19px; background: var(--md-card, #fff); border: 1px solid var(--md-border, #e6d9ef); border-radius: 17px; }
+.summary span { font-size: 13px; color: var(--md-muted, #796a88); }
+.summary strong { font-size: 24px; line-height: 1; color: var(--md-primary, #8051b7); }
+.page-size-field { display: flex; align-items: center; gap: 12px; }
+.page-size-field select { width: 78px; padding-right: 9px; background: var(--md-card, #fff); }
+
+/* Карточка приступа */
+.attacks-list { display: grid; gap: 16px; }
+.attack-card { padding: 23px 24px 0; }
+.attack-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-bottom: 21px; }
+.attack-heading-group { display: flex; align-items: center; gap: 15px; min-width: 0; }
+.attack-icon { display: grid; flex: 0 0 51px; width: 51px; height: 51px; place-items: center; border-radius: 18px; color: var(--md-primary, #8051b7); background: #f3e7fb; }
+.attack-title { min-width: 0; }
+.card-label { margin: 0 0 6px; font-size: 11px; color: var(--md-muted, #796a88); font-weight: 650; letter-spacing: .3px; }
+.attack-title h2 { margin: 0; font-size: clamp(16px, 1.7vw, 19px); line-height: 1.45; color: var(--md-dark, #352445); overflow-wrap: anywhere; }
+.intensity-badge { display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0; padding: 9px 14px; border-radius: 999px; font-size: 15px; font-weight: 750; white-space: nowrap; }
+.intensity-badge span { font-size: 11px; font-weight: 650; }
+.intensity-low { background: #f1e4fa; color: #8653b7; }
+.intensity-medium { background: #e6caf4; color: #633397; }
+.intensity-high { background: #8453b7; color: #fff; }
+.attack-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.detail { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 16px 13px; border-radius: 15px; background: #fbf7fe; }
+.detail-icon { color: #9b71c8; flex: 0 0 21px; margin-top: 1px; }
+.detail > div:last-child { display: grid; gap: 6px; min-width: 0; }
+.detail span, .info-label { color: var(--md-muted, #796a88); font-size: 11px; font-weight: 650; }
+.detail strong { color: var(--md-dark, #352445); font-size: 13px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.description { padding: 0 2px; margin: 17px 0 0; color: var(--md-muted, #796a88); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.notes { margin-top: 16px; padding: 14px 16px; background: #f8f1fc; border-radius: 14px; }
+.notes p { margin: 6px 0 0; color: var(--md-dark, #352445); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.additional-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 15px; margin-top: 17px; padding: 16px 2px 3px; border-top: 1px solid var(--md-border, #e6d9ef); }
+.related-row { min-width: 0; }
+.related-row p { margin: 6px 0 0; color: var(--md-dark, #352445); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.card-footer { display: flex; justify-content: flex-end; margin-top: 20px; padding: 13px 0; border-top: 1px solid var(--md-border, #e6d9ef); }
+.details-link { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--md-primary, #8051b7); font-size: 13px; font-weight: 700; border-radius: 6px; padding: 3px; }
+.details-link:hover { text-decoration: underline; }
+.details-link svg { flex-shrink: 0; }
+
+/* Загрузка и пустые состояния */
+.state-panel { display: grid; justify-items: center; gap: 10px; padding: 60px 24px; text-align: center; }
+.state-panel h2 { font-size: 19px; margin: 3px 0 0; }
+.state-panel p { margin: 0 0 10px; color: var(--md-muted, #796a88); line-height: 1.6; max-width: 420px; }
+.state-icon { width: 65px; height: 65px; display: grid; place-items: center; border-radius: 50%; color: var(--md-primary, #8051b7); background: var(--md-soft, #f3e7fb); font-size: 26px; font-weight: 700; }
+.error-panel .state-icon { color: #be4f70; background: #fff0f4; }
+.spinner { width: 34px; height: 34px; border: 3px solid #e8d8f6; border-top-color: var(--md-primary, #8051b7); border-radius: 50%; animation: spin .75s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pagination { display: flex; align-items: center; justify-content: center; gap: 17px; margin: 28px 0 8px; }
+.pagination > span { color: var(--md-muted, #796a88); font-size: 13px; text-align: center; }
+
+@media (max-width: 1000px) {
+  .filters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 750px) {
+  .attack-details { grid-template-columns: 1fr; }
+  .attack-top { align-items: flex-start; }
+  .attack-card { padding: 20px 19px 0; }
+  .filter-content { padding: 18px; }
+  .filter-toggle { padding: 18px; }
+  .location-filter { grid-column: auto; }
+}
+@media (max-width: 520px) {
+  .page-heading { margin-bottom: 20px; }
+  .page-heading h1 { font-size: 29px; }
+  .page-subtitle { font-size: 13px; }
+  .panel { border-radius: 20px; }
+  .filter-toggle { gap: 10px; padding: 15px; }
+  .filter-heading { gap: 10px; }
+  .filter-heading-text strong { font-size: 16px; }
+  .filter-heading-text small { font-size: 11px; }
+  .filter-symbol { width: 37px; flex-basis: 37px; height: 37px; border-radius: 13px; }
+  .filter-count, .toggle-label { display: none; }
+  .filters-grid { grid-template-columns: 1fr; gap: 14px; }
+  .filter-content { padding: 16px; }
+  .filter-actions { flex-direction: column-reverse; }
+  .filter-actions button { width: 100%; }
+  .list-toolbar { flex-direction: column; align-items: stretch; }
+  .summary { justify-content: space-between; }
+  .page-size-field { justify-content: space-between; }
+  .attack-top { flex-direction: column; gap: 14px; }
+  .attack-icon { width: 44px; height: 44px; flex-basis: 44px; border-radius: 15px; }
+  .attack-heading-group { gap: 12px; }
+  .attack-title h2 { font-size: 16px; }
+  .intensity-badge { margin-left: 55px; font-size: 13px; padding: 7px 12px; }
+  .attack-card { padding: 18px 16px 0; }
+  .detail { padding: 13px; }
+  .card-footer { justify-content: flex-end; }
+  .pagination { gap: 7px; }
+  .pagination .secondary-button { padding: 10px 12px; font-size: 12px; }
+  .pagination > span { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toggle-chevron, .primary-button, .secondary-button { transition: none; }
+  .spinner { animation: none; }
 }
 
-.secondary-button:hover:not(:disabled) {
-  background: #f0edfc;
+/* Вся карточка — одна доступная для клавиатуры ссылка. */
+.attack-card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease;
 }
-
-.secondary-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.attack-card-link:hover {
+  border-color: #ba92dc;
+  box-shadow: 0 12px 30px rgba(98, 56, 139, .15);
+  transform: translateY(-2px);
 }
-
-/* Адаптивность */
-
-@media (max-width: 1100px) {
-  .filters-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.attack-card-link:focus-visible {
+  outline: 3px solid #8e60c1;
+  outline-offset: 3px;
 }
-
-@media (max-width: 800px) {
-  .page-header,
-  .attack-top {
-    flex-direction: column;
-  }
-
-  .filters-panel {
-    padding: 22px;
-  }
-
-  .filters-grid,
-  .attack-details {
-    grid-template-columns: 1fr;
-  }
-
-  .location-filter {
-    grid-column: auto;
-  }
-
-  .filter-actions {
-    flex-direction: column-reverse;
-  }
-
-  .filter-actions button {
-    width: 100%;
-  }
-
-  .attack-card {
-    padding: 20px;
-  }
-
-  .card-footer {
-    justify-content: flex-start;
-  }
-
-  .pagination {
-    gap: 10px;
-  }
-
-  .list-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .page-size-field {
-    justify-content: space-between;
-  }
+.attack-card-link .details-link { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .attack-card-link { transition: none; }
+  .attack-card-link:hover { transform: none; }
 }
 </style>

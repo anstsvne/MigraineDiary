@@ -15,15 +15,21 @@ import type {
 
 const router = useRouter()
 
-// Основные сведения о приступе
-const startAt = ref('')
-const endAt = ref('')
+// Календарные даты
+const startDate = ref('')
+const endDate = ref('')
+
+// Необязательное точное время
+const startTime = ref('')
+const endTime = ref('')
+
+// Характеристики боли
 const intensity = ref(5)
 const painLocation = ref<PainLocation | ''>('')
 const painLocationDescription = ref('')
 const notes = ref('')
 
-// Связанные данные
+// Дополнительные сведения
 const symptoms = ref<AttackSymptomRequest[]>([])
 const triggers = ref<AttackTriggerRequest[]>([])
 const medications = ref<AttackMedicationRequest[]>([])
@@ -32,7 +38,10 @@ const medications = ref<AttackMedicationRequest[]>([])
 const saving = ref(false)
 const errorMessage = ref('')
 
-const painLocations: { value: PainLocation; label: string }[] = [
+const painLocations: {
+  value: PainLocation
+  label: string
+}[] = [
   { value: 'LeftSide', label: 'Левая сторона головы' },
   { value: 'RightSide', label: 'Правая сторона головы' },
   { value: 'BothSides', label: 'Обе стороны головы' },
@@ -42,47 +51,99 @@ const painLocations: { value: PainLocation; label: string }[] = [
   { value: 'Other', label: 'Другое' },
 ]
 
+function isValidDateOnly(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+
+  if (!match) {
+    return false
+  }
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+
+  const date = new Date(year, month - 1, day)
+
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+}
+
+function createTimestamp(date: string, time: string): Date | null {
+  if (!date || !time) {
+    return null
+  }
+
+  const result = new Date(`${date}T${time}:00`)
+
+  return Number.isNaN(result.getTime()) ? null : result
+}
+
 async function submitForm() {
-  if (saving.value) return
+  if (saving.value) {
+    return
+  }
 
   errorMessage.value = ''
 
-  // Проверка обязательных полей
-  if (!startAt.value || !endAt.value || !painLocation.value) {
+  const selectedLocation = painLocation.value
+
+  // Обязательные поля
+  if (!startDate.value || !endDate.value || !selectedLocation) {
     errorMessage.value = 'Заполните обязательные поля.'
     return
   }
 
-  const startDate = new Date(startAt.value)
-  const endDate = new Date(endAt.value)
-
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-    errorMessage.value = 'Укажите корректные дату и время.'
+  if (!isValidDateOnly(startDate.value) || !isValidDateOnly(endDate.value)) {
+    errorMessage.value = 'Укажите корректные даты приступа.'
     return
   }
 
-  if (endDate < startDate) {
+  if (endDate.value < startDate.value) {
+    errorMessage.value = 'Дата окончания не может быть раньше даты начала.'
+    return
+  }
+
+  // Точное время необязательно
+  const startDateTime = startTime.value ? createTimestamp(startDate.value, startTime.value) : null
+
+  const endDateTime = endTime.value ? createTimestamp(endDate.value, endTime.value) : null
+
+  if (startTime.value && !startDateTime) {
+    errorMessage.value = 'Укажите корректное время начала.'
+    return
+  }
+
+  if (endTime.value && !endDateTime) {
+    errorMessage.value = 'Укажите корректное время окончания.'
+    return
+  }
+
+  if (startDateTime && endDateTime && endDateTime.getTime() < startDateTime.getTime()) {
     errorMessage.value = 'Время окончания не может быть раньше времени начала.'
     return
   }
 
+  // Проверка интенсивности
   if (!Number.isInteger(intensity.value) || intensity.value < 1 || intensity.value > 10) {
     errorMessage.value = 'Интенсивность должна быть от 1 до 10.'
     return
   }
 
-  // Подготовка запроса для ASP.NET Core API
+  // Формирование запроса
   const data: SaveMigraineAttackRequest = {
-    startAt: startDate.toISOString(),
-    endAt: endDate.toISOString(),
+    startDate: startDate.value,
+    endDate: endDate.value,
+
+    startAt: startDateTime ? startDateTime.toISOString() : null,
+
+    endAt: endDateTime ? endDateTime.toISOString() : null,
+
     intensity: intensity.value,
-    painLocation: painLocation.value,
+    painLocation: selectedLocation,
 
     painLocationDescription: painLocationDescription.value.trim() || null,
 
     notes: notes.value.trim() || null,
 
-    // Данные из общего компонента
     symptoms: symptoms.value,
     triggers: triggers.value,
     medications: medications.value,
@@ -109,42 +170,68 @@ async function submitForm() {
     <header class="page-header">
       <RouterLink to="/migraine-attacks" class="back-link"> ← К дневнику приступов </RouterLink>
 
+      <span class="eyebrow">ДНЕВНИК ЗДОРОВЬЯ</span>
+
       <h1>Новый приступ мигрени</h1>
 
       <p>Укажите сведения о приступе. После сохранения запись появится в вашем дневнике.</p>
     </header>
 
     <form class="attack-form" @submit.prevent="submitForm">
-      <!-- Время приступа -->
+      <!-- Даты и время -->
       <section class="form-section">
-        <h2>Время приступа</h2>
+        <h2>Даты приступа</h2>
 
-        <p class="section-description">Укажите, когда приступ начался и закончился.</p>
+        <p class="section-description">Укажите день начала и окончания приступа.</p>
 
         <div class="form-grid">
           <div class="form-field">
-            <label for="startAt"> Начало приступа * </label>
+            <label for="startDate"> Дата начала * </label>
 
             <input
-              id="startAt"
-              v-model="startAt"
-              type="datetime-local"
+              id="startDate"
+              v-model="startDate"
+              type="date"
+              :max="endDate || undefined"
               :disabled="saving"
               required
             />
           </div>
 
           <div class="form-field">
-            <label for="endAt"> Окончание приступа * </label>
+            <label for="endDate"> Дата окончания * </label>
 
             <input
-              id="endAt"
-              v-model="endAt"
-              type="datetime-local"
-              :min="startAt || undefined"
+              id="endDate"
+              v-model="endDate"
+              type="date"
+              :min="startDate || undefined"
               :disabled="saving"
               required
             />
+          </div>
+        </div>
+
+        <div class="optional-time">
+          <h3>Точное время</h3>
+
+          <p>
+            Если вы знаете точное время начала или окончания, укажите его. Если не знаете, оставьте
+            поля пустыми.
+          </p>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="startTime"> Время начала </label>
+
+              <input id="startTime" v-model="startTime" type="time" step="60" :disabled="saving" />
+            </div>
+
+            <div class="form-field">
+              <label for="endTime"> Время окончания </label>
+
+              <input id="endTime" v-model="endTime" type="time" step="60" :disabled="saving" />
+            </div>
           </div>
         </div>
       </section>
@@ -156,7 +243,7 @@ async function submitForm() {
         <div class="form-field">
           <label for="intensity">
             Интенсивность боли *
-            <strong>{{ intensity }} / 10</strong>
+            <strong>{{ intensity }}/10</strong>
           </label>
 
           <input
@@ -209,7 +296,7 @@ async function submitForm() {
         :disabled="saving"
       />
 
-      <!-- Дополнительные заметки -->
+      <!-- Заметки -->
       <section class="form-section">
         <h2>Дополнительные заметки</h2>
 
@@ -227,7 +314,7 @@ async function submitForm() {
         </div>
       </section>
 
-      <!-- Ошибка сохранения -->
+      <!-- Ошибка -->
       <div v-if="errorMessage" class="error-message" role="alert">
         {{ errorMessage }}
       </div>
@@ -266,15 +353,24 @@ async function submitForm() {
   text-decoration: underline;
 }
 
+.eyebrow {
+  display: block;
+  color: #6554bc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
 h1 {
-  margin: 0 0 12px;
+  margin: 12px 0;
   color: #252e45;
   font-size: clamp(26px, 3vw, 36px);
   line-height: 1.25;
 }
 
 .page-header p,
-.section-description {
+.section-description,
+.optional-time p {
   color: #737b8e;
   line-height: 1.6;
 }
@@ -331,7 +427,24 @@ h1 {
   color: #6554bc;
 }
 
-input[type='datetime-local'],
+.optional-time {
+  margin-top: 30px;
+  padding-top: 25px;
+  border-top: 1px solid #e9e0f2;
+}
+
+.optional-time h3 {
+  margin: 0 0 8px;
+  color: #303950;
+  font-size: 17px;
+}
+
+.optional-time p {
+  margin: 0 0 20px;
+}
+
+input[type='date'],
+input[type='time'],
 select,
 textarea {
   width: 100%;

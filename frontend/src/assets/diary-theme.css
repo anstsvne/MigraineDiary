@@ -1,0 +1,215 @@
+.md-shell {
+  --md-primary: #7950b5;
+  --md-dark: #30223f;
+  --md-muted: #71647e;
+  --md-border: #e7ddef;
+  --md-soft: #f3eafa;
+  --md-card: #fffdfd;
+  min-height: 100vh;
+  color: var(--md-dark);
+  background: radial-gradient(ellipse at 18% 0, #f3e8fb 0, transparent 44%), #faf7fc;
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  line-height: 1.5;
+}
+.md-shell button,
+.md-shell input,
+.md-shell select,
+.md-shell textarea {
+  font: inherit;
+}
+.md-shell button {
+  cursor: pointer;
+}
+.md-shell button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.md-shell a {
+  color: inherit;
+}
+.md-shell :focus-visible {
+  outline: 3px solid #a780d2;
+  outline-offset: 3px;
+}
+.md-sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: 254px;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  background: #fffdfd;
+  border-right: 1px solid var(--md-border);
+  padding: 32px 18px;
+  z-index: 20;
+}
+.md-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--md-dark);
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+}
+.md-brand svg {
+  color: var(--md-primary);
+  flex-shrink: 0;
+}
+.md-brand small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--md-muted);
+}
+.md-nav {
+  display: grid;
+  gap: 5px;
+}
+.md-nav a,
+.md-bottom-nav a {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  text-decoration: none;
+  color: var(--md-muted);
+  font-size: 14px;
+}
+.md-nav a.md-active,
+.md-nav a:hover {
+  color: var(--md-primary);
+  background: var(--md-soft);
+}
+.md-nav a.md-active {
+  font-weight: 700;
+}
+.md-upcoming {
+  display: grid;
+  gap: 12px;
+  color: #8a8092;
+  font-size: 13px;
+  padding: 0 13px;
+}
+.md-upcoming span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.md-upcoming small {
+  font-size: 11px;
+}
+.md-logout {
+  margin-top: auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--md-muted);
+  padding: 12px 14px;
+  text-align: left;
+}
+.md-workspace {
+  margin-left: 254px;
+  min-height: 100vh;
+}
+.md-topbar {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 35px;
+  border-bottom: 1px solid var(--md-border);
+  background: #ffffff85;
+}
+.md-desktop-label {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--md-muted);
+}
+.md-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  font-size: 14px;
+}
+.md-account svg {
+  color: var(--md-primary);
+}
+.md-mobile-brand,
+.md-mobile-logout,
+.md-bottom-nav {
+  display: none;
+}
+.md-content {
+  max-width: 1280px;
+  padding: 32px 36px 48px;
+  margin: auto;
+}
+@media (max-width: 800px) {
+  .md-sidebar {
+    display: none;
+  }
+  .md-workspace {
+    margin: 0;
+  }
+  .md-content {
+    padding: 20px 15px calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+  .md-topbar {
+    height: 64px;
+    padding: 0 18px;
+  }
+  .md-desktop-label,
+  .md-account {
+    display: none;
+  }
+  .md-mobile-brand {
+    display: flex;
+    font-size: 20px;
+  }
+  .md-mobile-logout {
+    display: grid;
+    place-items: center;
+    background: none;
+    border: 0;
+    color: var(--md-muted);
+    padding: 8px;
+  }
+  .md-bottom-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    display: flex;
+    justify-content: space-around;
+    gap: 2px;
+    border-top: 1px solid var(--md-border);
+    background: #fffdfd;
+    padding: 7px 4px calc(7px + env(safe-area-inset-bottom, 0px));
+  }
+  .md-bottom-nav a {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 2px;
+    font-size: 10px;
+    text-align: center;
+  }
+  .md-bottom-nav a.md-active {
+    color: var(--md-primary);
+    font-weight: 700;
+  }
+}
