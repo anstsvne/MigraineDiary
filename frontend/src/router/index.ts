@@ -13,7 +13,6 @@ import ProfileView from '@/views/ProfileView.vue'
 import MigraineAttacksView from '@/views/MigraineAttacksView.vue'
 import MigraineAttackCreateView from '@/views/MigraineAttackCreateView.vue'
 import MigraineAttackDetailsView from '@/views/MigraineAttackDetailsView.vue'
-import MigraineAttackEditView from '@/views/MigraineAttackEditView.vue'
 
 import VitalMeasurementsView from '@/views/VitalMeasurementsView.vue'
 import VitalMeasurementCreateView from '@/views/VitalMeasurementCreateView.vue'
@@ -69,7 +68,11 @@ const router = createRouter({
         {
           path: '/migraine-attacks/:id/edit',
           name: 'migraine-attack-edit',
-          component: MigraineAttackEditView,
+          redirect: (to) => ({
+            name: 'migraine-attack-details',
+            params: { id: to.params.id },
+            query: { edit: '1' },
+          }),
         },
         {
           path: '/migraine-attacks/:id',

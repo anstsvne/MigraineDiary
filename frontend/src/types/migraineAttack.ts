@@ -18,8 +18,14 @@ export interface AttackMedicationRequest {
 }
 
 export interface SaveMigraineAttackRequest {
-  startAt: string
-  endAt: string
+  // Календарные даты обязательны
+  startDate: string
+  endDate: string
+
+  // Точное время необязательно
+  startAt: string | null
+  endAt: string | null
+
   intensity: number
   painLocation: PainLocation
   painLocationDescription?: string | null
@@ -51,14 +57,21 @@ export interface AttackMedicationResponse {
 
 export interface MigraineAttack {
   id: string
-  startAt: string
-  endAt: string
-  durationMinutes: number
+
+  startDate: string
+  endDate: string
+
+  startAt: string | null
+  endAt: string | null
+
+  durationMinutes: number | null
+
   intensity: number
   painLocation: PainLocation
   painLocationDescription: string | null
   notes: string | null
   createdAt: string
+
   symptoms: AttackSymptomResponse[]
   triggers: AttackTriggerResponse[]
   medications: AttackMedicationResponse[]
