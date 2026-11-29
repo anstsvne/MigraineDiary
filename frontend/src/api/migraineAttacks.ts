@@ -2,6 +2,7 @@ import { apiRequest } from './http'
 
 import type {
   MigraineAttack,
+  MigraineAttackCalendar,
   MigraineAttackFilter,
   MigraineAttackStatistics,
   PagedResponse,
@@ -18,21 +19,17 @@ function buildQueryString(params: object): string {
   }
 
   const query = searchParams.toString()
-
   return query ? `?${query}` : ''
 }
 
-// Получение списка приступов с фильтрацией и пагинацией
 export function getMigraineAttacks(filter: MigraineAttackFilter = {}) {
   return apiRequest<PagedResponse<MigraineAttack>>(`/migraine-attacks${buildQueryString(filter)}`)
 }
 
-// Получение приступа по идентификатору
 export function getMigraineAttackById(id: string) {
   return apiRequest<MigraineAttack>(`/migraine-attacks/${encodeURIComponent(id)}`)
 }
 
-// Создание нового приступа
 export function createMigraineAttack(data: SaveMigraineAttackRequest) {
   return apiRequest<MigraineAttack>('/migraine-attacks', {
     method: 'POST',
@@ -40,7 +37,6 @@ export function createMigraineAttack(data: SaveMigraineAttackRequest) {
   })
 }
 
-// Редактирование существующего приступа
 export function updateMigraineAttack(id: string, data: SaveMigraineAttackRequest) {
   return apiRequest<MigraineAttack>(`/migraine-attacks/${encodeURIComponent(id)}`, {
     method: 'PUT',
@@ -48,18 +44,25 @@ export function updateMigraineAttack(id: string, data: SaveMigraineAttackRequest
   })
 }
 
-// Удаление приступа
 export function deleteMigraineAttack(id: string) {
   return apiRequest<void>(`/migraine-attacks/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
 }
 
-// Получение статистики приступов
-export function getMigraineAttackStatistics(
-  period: Pick<MigraineAttackFilter, 'from' | 'to'> = {},
-) {
+export type MigraineAttackStatisticsPeriod = Pick<
+  MigraineAttackFilter, 'from' | 'to' | 'fromDate' | 'toDate'
+>
+
+export function getMigraineAttackStatistics(period: MigraineAttackStatisticsPeriod = {}) {
   return apiRequest<MigraineAttackStatistics>(
     `/migraine-attacks/statistics${buildQueryString(period)}`,
+  )
+}
+
+// Сервер ожидает DateOnly, а не timestamp.
+export function getMigraineAttackCalendar(from: string, to: string) {
+  return apiRequest<MigraineAttackCalendar>(
+    `/migraine-attacks/calendar${buildQueryString({ from, to })}`,
   )
 }

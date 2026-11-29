@@ -15,24 +15,11 @@ import type {
   AttackMedicationRequest,
 } from '@/types/migraineAttack'
 
-// Единое окно создания и редактирования. Не зависит от страницы, которая его открывает.
-type AttackRecord = Omit<MigraineAttack, 'startAt' | 'endAt' | 'durationMinutes'> & {
-  startDate?: string | null
-  endDate?: string | null
-  startAt?: string | null
-  endAt?: string | null
-  durationMinutes?: number | null
-}
-type SaveWithCalendarDates = Omit<SaveMigraineAttackRequest, 'startAt' | 'endAt'> & {
-  startDate: string
-  endDate: string
-  startAt: string | null
-  endAt: string | null
-}
+// Единое окно создания и редактирования использует актуальную модель API.
 
 const props = withDefaults(defineProps<{
   mode?: 'create' | 'edit'
-  attack?: AttackRecord | null
+  attack?: MigraineAttack | null
   initialDate?: string
   initialContext?: 'calendar' | 'today' | 'statistics'
 }>(), { mode: 'create', attack: null, initialDate: '', initialContext: 'today' })
@@ -162,7 +149,13 @@ async function open(): Promise<void> {
   endTime.value = timeInput(source?.endAt)
   symptoms.value = source?.symptoms.map(s => ({ symptomId: s.symptomId, description: s.description })) ?? []
   triggers.value = source?.triggers.map(t => ({ triggerId: t.triggerId, description: t.description })) ?? []
-  medications.value = source?.medications.map(m => ({ medicationId: m.medicationId, dosage: m.dosage, takenAt: m.takenAt })) ?? []
+  medications.value = source?.medications.map(m => ({
+    id: m.id,
+    medicationId: m.medicationId,
+    dosage: m.dosage,
+    takenAt: m.takenAt,
+    effectiveness: m.effectiveness,
+  })) ?? []
   notes.value = source?.notes ?? ''
   painDescription.value = source?.painLocationDescription ?? ''
   // При редактировании ранее внесённые дополнительные данные сразу доступны пользователю.
@@ -214,7 +207,7 @@ async function save(): Promise<void> {
     formError.value = 'Окончание должно быть не раньше начала.'
     return
   }
-  const data: SaveWithCalendarDates = {
+  const data: SaveMigraineAttackRequest = {
     startDate: startDay.value,
     endDate: pickerEnd.value,
     startAt: start ? start.toISOString() : null,
@@ -225,7 +218,13 @@ async function save(): Promise<void> {
     notes: notes.value.trim() || null,
     symptoms: symptoms.value.map(s => ({ symptomId: s.symptomId, description: s.description?.trim() || null })),
     triggers: triggers.value.map(t => ({ triggerId: t.triggerId, description: t.description?.trim() || null })),
-    medications: medications.value.map(m => ({ medicationId: m.medicationId, dosage: m.dosage?.trim() || null, takenAt: m.takenAt || null })),
+    medications: medications.value.map(m => ({
+      id: m.id ?? null,
+      medicationId: m.medicationId,
+      dosage: m.dosage?.trim() || null,
+      takenAt: m.takenAt || null,
+      effectiveness: m.effectiveness ?? null,
+    })),
   }
   if (props.mode === 'edit' && !props.attack) {
     formError.value = 'Не удалось определить запись для редактирования.'
@@ -235,9 +234,9 @@ async function save(): Promise<void> {
   try {
     // Сохраняем прежний формат запроса, включая необязательное точное время.
     if (props.mode === 'edit' && props.attack) {
-      await updateMigraineAttack(props.attack.id, data as unknown as SaveMigraineAttackRequest)
+      await updateMigraineAttack(props.attack.id, data)
     } else {
-      await createMigraineAttack(data as unknown as SaveMigraineAttackRequest)
+      await createMigraineAttack(data)
     }
     dialog.value?.close()
     emit('saved', startDay.value)
