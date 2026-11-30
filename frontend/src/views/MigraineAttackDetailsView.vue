@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { getMigraineAttackById, deleteMigraineAttack } from '@/api/migraineAttacks'
 
 import type { MigraineAttack, PainLocation } from '@/types/migraineAttack'
+import type { BodyPosition } from '@/types/vitalMeasurement'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 import PainLocationIcon from '@/components/diary/PainLocationIcon.vue'
 import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
@@ -30,6 +31,13 @@ const painLocations: Record<PainLocation, string> = {
   Temples: 'Виски',
   Occiput: 'Затылок',
   Other: 'Другое',
+}
+
+function bodyPositionLabel(position: BodyPosition | null): string {
+  if (position === 'Sitting') return 'сидя'
+  if (position === 'Standing') return 'стоя'
+  if (position === 'Lying') return 'лёжа'
+  return 'положение тела не указано'
 }
 
 function getIntensityLabel(intensity: number): string {
@@ -505,6 +513,41 @@ watch(
         </div>
       </section>
 
+      <!-- Связанные с приступом измерения давления и пульса -->
+      <section v-if="attack.vitalMeasurements !== null" class="content-card">
+        <div class="section-heading">
+          <span class="section-icon" aria-hidden="true">
+            <DiaryIcon name="pulse" :size="21" />
+          </span>
+          <div>
+            <h2>Давление и пульс</h2>
+            <p>Измерения, привязанные к этому приступу</p>
+          </div>
+        </div>
+        <div v-if="attack.vitalMeasurements.length" class="linked-measurements">
+          <article
+            v-for="measurement in attack.vitalMeasurements"
+            :key="measurement.id"
+            class="linked-measurement"
+          >
+            <div>
+              <strong>{{ measurement.systolicPressure }}/{{ measurement.diastolicPressure }} мм рт. ст. · {{ measurement.pulse }} уд/мин</strong>
+              <p>{{ formatDateTime(measurement.measuredAt) }} · {{ bodyPositionLabel(measurement.bodyPosition) }}</p>
+            </div>
+            <RouterLink :to="{ name: 'vital-measurement-edit', params: { id: measurement.id } }" class="linked-measurement-action">
+              Изменить
+            </RouterLink>
+          </article>
+        </div>
+        <p v-else class="linked-measurements-empty">С этим приступом пока не связано ни одного измерения.</p>
+        <RouterLink
+          :to="{ name: 'vital-measurement-create', query: { migraineAttackId: attack.id } }"
+          class="add-linked-measurement"
+        >
+          + Добавить измерение к приступу
+        </RouterLink>
+      </section>
+
       <!-- Действия -->
       <section class="record-actions" aria-label="Действия с записью">
         <div class="action-copy">
@@ -561,6 +604,16 @@ watch(
 </template>
 
 <style scoped>
+.linked-measurements { display: grid; gap: 12px; }
+.linked-measurement { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 17px 20px; border: 1px solid #eadcf4; border-radius: 14px; background: #fcf9fe; }
+.linked-measurement strong { font-size: 15px; color: #352445; }
+.linked-measurement p, .linked-measurements-empty { margin: 8px 0 0; color: #796a88; font-size: 13px; line-height: 1.5; }
+.linked-measurement-action { color: #7043a7; font-size: 13px; font-weight: 700; text-decoration: none; }
+.linked-measurement-action:hover { text-decoration: underline; }
+.add-linked-measurement { display: inline-flex; align-items: center; margin-top: 18px; padding: 11px 16px; border: 1px solid #ddc6ed; border-radius: 12px; color: #7043a7; background: #f8f1fd; text-decoration: none; font-weight: 700; }
+.add-linked-measurement:hover { background: #efe2f8; }
+.add-linked-measurement:focus-visible, .linked-measurement-action:focus-visible { outline: 2px solid #7043a7; outline-offset: 3px; }
+
 .details-page {
   width: 100%;
   max-width: 1100px;
