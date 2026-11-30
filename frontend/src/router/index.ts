@@ -15,8 +15,6 @@ import MigraineAttackCreateView from '@/views/MigraineAttackCreateView.vue'
 import MigraineAttackDetailsView from '@/views/MigraineAttackDetailsView.vue'
 
 import VitalMeasurementsView from '@/views/VitalMeasurementsView.vue'
-import VitalMeasurementCreateView from '@/views/VitalMeasurementCreateView.vue'
-import VitalMeasurementEditView from '@/views/VitalMeasurementEditView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -87,12 +85,18 @@ const router = createRouter({
         {
           path: '/vital-measurements/new',
           name: 'vital-measurement-create',
-          component: VitalMeasurementCreateView,
+          redirect: (to) => ({
+            name: 'vital-measurements',
+            query: { ...to.query, new: '1' },
+          }),
         },
         {
           path: '/vital-measurements/:id/edit',
           name: 'vital-measurement-edit',
-          component: VitalMeasurementEditView,
+          redirect: (to) => ({
+            name: 'vital-measurements',
+            query: { ...to.query, edit: String(to.params.id) },
+          }),
         },
       ],
     },

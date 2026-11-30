@@ -1,12 +1,29 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { createVitalMeasurement } from '@/api/vitalMeasurements'
+import { getMigraineAttackById } from '@/api/migraineAttacks'
+import { isMeasurementWithinAttack, measuredAtWithLocalOffset } from '@/utils/vitalAttackPeriod'
+import VitalMeasurementContextFields from '@/components/vitals/VitalMeasurementContextFields.vue'
 
-import type { SaveVitalMeasurementRequest } from '@/types/vitalMeasurement'
+import type { BodyPosition, SaveVitalMeasurementRequest } from '@/types/vitalMeasurement'
+
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+  initialAttackId?: string | null
+}>(), { embedded: false, initialAttackId: null })
+const emit = defineEmits<{
+  (event: 'saved'): void
+  (event: 'cancel'): void
+}>()
 
 const router = useRouter()
+const route = useRoute()
+const preselectedAttackId = props.initialAttackId || (typeof route.query.migraineAttackId === 'string'
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(route.query.migraineAttackId)
+  ? route.query.migraineAttackId
+  : null)
 
 // Текущая дата и время в локальном формате
 function toLocalDateTime(date: Date): string {
@@ -28,6 +45,8 @@ const pulse = ref<number | ''>('')
 
 const measuredAt = ref(toLocalDateTime(new Date()))
 const notes = ref('')
+const bodyPosition = ref<BodyPosition | null>(null)
+const migraineAttackId = ref<string | null>(preselectedAttackId)
 
 // Состояние сохранения
 const saving = ref(false)
@@ -89,40 +108,49 @@ async function submitForm() {
     systolicPressure: Number(systolicPressure.value),
     diastolicPressure: Number(diastolicPressure.value),
     pulse: Number(pulse.value),
-    measuredAt: new Date(measuredAt.value).toISOString(),
+    measuredAt: measuredAtWithLocalOffset(measuredAt.value),
     notes: notes.value.trim() || null,
+    bodyPosition: bodyPosition.value,
+    migraineAttackId: migraineAttackId.value,
   }
 
   saving.value = true
   errorMessage.value = ''
 
   try {
+    if (migraineAttackId.value) {
+      const selectedAttack = await getMigraineAttackById(migraineAttackId.value)
+      if (!isMeasurementWithinAttack(measuredAt.value, selectedAttack)) {
+        errorMessage.value = 'Измерение не совпадает с датой или временем выбранного приступа мигрени. Укажите подходящий приступ или снимите привязку.'
+        return
+      }
+    }
+
     await createVitalMeasurement(data)
 
-    await router.push({
-      name: 'vital-measurements',
-    })
+    if (props.embedded) {
+      emit('saved')
+    } else {
+      await router.push({ name: 'vital-measurements' })
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : 'Не удалось сохранить измерение.'
   } finally {
     saving.value = false
   }
 }
+defineExpose({ isSaving: () => saving.value })
 </script>
 
 <template>
   <div class="create-page">
-    <header class="page-header">
+    <header v-if="!props.embedded" class="page-header">
       <RouterLink to="/vital-measurements" class="back-link"> ← К истории измерений </RouterLink>
 
       <span class="eyebrow"> ДНЕВНИК ЗДОРОВЬЯ </span>
 
       <h1>Новое измерение</h1>
 
-      <p>
-        Запишите артериальное давление и пульс. После сохранения данные появятся в истории
-        измерений.
-      </p>
     </header>
 
     <form class="measurement-form" @submit.prevent="submitForm">
@@ -130,9 +158,6 @@ async function submitForm() {
       <section class="form-section">
         <h2>Артериальное давление</h2>
 
-        <p class="section-description">
-          Укажите верхнее и нижнее давление в миллиметрах ртутного столба.
-        </p>
 
         <div class="form-grid">
           <div class="form-field">
@@ -181,7 +206,6 @@ async function submitForm() {
       <section class="form-section">
         <h2>Частота сердечных сокращений</h2>
 
-        <p class="section-description">Укажите количество ударов сердца в минуту.</p>
 
         <div class="form-field">
           <label for="pulse"> Пульс * </label>
@@ -208,7 +232,6 @@ async function submitForm() {
       <section class="form-section">
         <h2>Дата и время измерения</h2>
 
-        <p class="section-description">Укажите, когда были измерены показатели.</p>
 
         <div class="form-field">
           <label for="measuredAt"> Дата и время * </label>
@@ -223,6 +246,17 @@ async function submitForm() {
         </div>
       </section>
 
+      <!-- Обстоятельства измерения и необязательная связь с приступом -->
+      <section class="form-section">
+        <h2>Обстоятельства измерения</h2>
+        <VitalMeasurementContextFields
+          v-model:body-position="bodyPosition"
+          v-model:migraine-attack-id="migraineAttackId"
+          :measured-at="measuredAt"
+          :disabled="saving"
+        />
+      </section>
+
       <!-- Заметки -->
       <section class="form-section">
         <h2>Дополнительные заметки</h2>
@@ -233,7 +267,7 @@ async function submitForm() {
           <textarea
             id="notes"
             v-model="notes"
-            rows="5"
+            rows="3"
             maxlength="1000"
             :disabled="saving"
             placeholder="Например: измерение после отдыха, самочувствие, обстоятельства измерения..."
@@ -250,7 +284,8 @@ async function submitForm() {
 
       <!-- Действия -->
       <div class="form-actions">
-        <RouterLink to="/vital-measurements" class="cancel-button"> Отмена </RouterLink>
+        <button v-if="props.embedded" type="button" class="cancel-button" :disabled="saving" @click="emit('cancel')">Отмена</button>
+        <RouterLink v-else to="/vital-measurements" class="cancel-button">Отмена</RouterLink>
 
         <button type="submit" class="save-button" :disabled="saving">
           {{ saving ? 'Сохранение...' : 'Сохранить измерение' }}
@@ -261,167 +296,258 @@ async function submitForm() {
 </template>
 
 <style scoped>
-.create-page {
+/* Vital editor style aligned with MigraineAttackDialog.vue.
+   Added as a second scoped style block to preserve all existing form logic. */
+.create-page,
+.edit-page {
+  box-sizing: border-box;
   width: 100%;
-  max-width: 950px;
+  max-width: 820px;
+  max-width: 820px;
+  margin: 0 auto 32px;
+  overflow: hidden;
+  border: 1px solid var(--md-border, #e7d9f0);
+  border-radius: 26px;
+  background: #fffafd;
+  color: var(--md-dark, #352445);
+  box-shadow: 0 14px 45px #41215c12;
 }
 
 .page-header {
-  margin-bottom: 30px;
+  margin: 0;
+  padding: 22px 30px 24px;
+  border-bottom: 1px solid var(--md-border, #e7d9f0);
+  background: linear-gradient(120deg, #f6ebfc 0%, #fffafd 82%);
 }
 
 .back-link {
-  display: inline-block;
-  margin-bottom: 24px;
-  color: #6554bc;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 5px 12px;
+  border: 1px solid #e3cdef;
+  border-radius: 999px;
+  background: #ffffffc9;
+  color: var(--md-primary, #7950b5);
+  font-size: 13px;
+  font-weight: 650;
   text-decoration: none;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 
 .back-link:hover {
-  text-decoration: underline;
+  border-color: #bc99d9;
+  background: #eee0fa;
+  text-decoration: none;
 }
 
 .eyebrow {
   display: block;
-  margin-bottom: 12px;
-  color: #6554bc;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 1px;
+  margin: 0 0 7px;
+  color: var(--md-primary, #7950b5);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 1.6px;
 }
 
+.page-header h1,
 h1 {
-  margin: 0 0 12px;
-  color: #252e45;
-  font-size: clamp(26px, 3vw, 36px);
+  margin: 0;
+  color: var(--md-dark, #352445);
+  font-size: clamp(22px, 2.6vw, 27px);
+  font-weight: 750;
+  line-height: 1.25;
+  letter-spacing: -0.6px;
 }
 
-.page-header p,
-.section-description {
-  color: #737b8e;
-  line-height: 1.6;
+.page-header p {
+  margin: 7px 0 0;
+  color: var(--md-muted, #796a88);
+  font-size: 13px;
+  display: none; /* Объяснение дублирует заголовок формы. */
 }
 
 .measurement-form {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  display: block;
+  padding: 4px 30px 28px;
 }
 
 .form-section {
-  padding: 30px;
-  background: white;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
+  margin: 0;
+  padding: 22px 0 23px;
+  border: 0;
+  border-bottom: 1px solid var(--md-border, #e7d9f0);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .form-section h2 {
-  margin: 0 0 16px;
-  color: #252e45;
-  font-size: 21px;
+  margin: 0 0 15px;
+  color: var(--md-dark, #352445);
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.35;
 }
 
 .section-description {
-  margin: 0 0 24px;
+  display: none; /* Предыдущие длинные пояснения не нужны. */
+  margin: -4px 0 14px;
+  color: var(--md-muted, #796a88);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
+  gap: 13px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .form-field label {
-  color: #303950;
-  font-size: 14px;
-  font-weight: 600;
+  color: #554363;
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .input-wrapper {
   display: flex;
   align-items: center;
   min-width: 0;
-  border: 1px solid #d9ddea;
-  border-radius: 10px;
-  background: white;
   overflow: hidden;
+  min-height: 49px;
+  border: 1px solid #e0cfea;
+  border-radius: 12px;
+  background: white;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.input-wrapper:hover {
+  border-color: #c4a5dd;
+}
+
+.input-wrapper:focus-within {
+  border-color: #aa7ace;
+  outline: none;
+  box-shadow: 0 0 0 3px #cfa9e33f;
 }
 
 .input-wrapper input {
   flex: 1;
   width: 100%;
   min-width: 0;
-  padding: 13px 15px;
   border: none;
   outline: none;
   background: transparent;
-  color: #252e45;
   font: inherit;
-}
-
-.input-wrapper:focus-within {
-  outline: 2px solid #c5baf9;
-  outline-offset: 1px;
+  min-height: 47px;
+  padding: 10px 13px;
+  color: var(--md-dark, #352445);
+  font-size: 15px;
 }
 
 .unit {
-  padding: 0 15px;
-  color: #8a90a2;
-  font-size: 12px;
   white-space: nowrap;
+  padding: 0 12px 0 4px;
+  color: #9988a5;
+  font-size: 11px;
 }
 
 input[type='datetime-local'],
 textarea {
+  box-sizing: border-box;
+  display: block;
   width: 100%;
   min-width: 0;
-  padding: 13px 15px;
-  border: 1px solid #d9ddea;
-  border-radius: 10px;
+  min-height: 49px;
+  padding: 11px 13px;
+  border: 1px solid #e0cfea;
+  border-radius: 12px;
   background: white;
-  color: #252e45;
+  color: var(--md-dark, #352445);
   font: inherit;
+  font-size: 15px;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
 input[type='datetime-local']:focus,
 textarea:focus {
-  outline: 2px solid #c5baf9;
-  outline-offset: 1px;
+  border-color: #aa7ace;
+  outline: none;
+  box-shadow: 0 0 0 3px #cfa9e33f;
 }
 
 textarea {
   resize: vertical;
-  line-height: 1.6;
+  min-height: 96px;
+  max-height: 260px;
+  line-height: 1.5;
 }
 
 .character-count {
   align-self: flex-end;
-  color: #8a90a2;
-  font-size: 12px;
+  color: #9b8ba6;
+  font-size: 11px;
+}
+
+.measurement-form :deep(.context-fields) {
+  gap: 14px;
+}
+
+.measurement-form :deep(.context-field) {
+  gap: 8px;
+}
+
+.measurement-form :deep(.context-field > p:not(.context-error)) {
+  display: none; /* Скрываем только пояснения, не ошибки связи с приступом. */
+}
+
+.measurement-form :deep(.context-field label) {
+  color: #554363;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.measurement-form :deep(.context-field select) {
+  min-height: 49px;
+  border-color: #e0cfea;
+  border-radius: 12px;
+  background: white;
+  font-size: 14px;
+}
+
+.measurement-form :deep(.context-field select:focus-visible) {
+  outline: 3px solid #dfc4f4;
+  outline-offset: 1px;
 }
 
 .error-message {
-  padding: 16px 20px;
-  border: 1px solid #f3c3c3;
-  border-radius: 10px;
-  background: #fff1f1;
-  color: #ba3232;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid #f1c5d5;
+  border-radius: 12px;
+  background: #fff0f4;
+  color: #a73659;
+  font-size: 13px;
   line-height: 1.5;
 }
 
 .form-actions {
   display: flex;
+  flex-direction: row;
+  align-items: stretch;
   justify-content: flex-end;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 30px;
+  gap: 12px;
+  margin: 22px 0 0;
 }
 
 .cancel-button,
@@ -429,56 +555,117 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 13px 22px;
-  border-radius: 10px;
+  min-height: 50px;
+  padding: 12px 20px;
+  border-radius: 999px;
   font: inherit;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .cancel-button {
-  color: #6554bc;
-  background: white;
-  border: 1px solid #ded9f5;
+  flex: 0 0 auto;
+  border: 1px solid #dfc5ee;
+  background: #fff;
+  color: var(--md-primary, #7950b5);
 }
 
 .cancel-button:hover {
-  background: #f0edfc;
+  border-color: #bf9bdf;
+  background: #f4eafa;
 }
 
 .save-button {
-  color: white;
-  background: #6554bc;
-  border: 1px solid #6554bc;
+  flex: 1 1 auto;
+  border: 0;
+  background: linear-gradient(100deg, #9c70cd, #7548ad);
+  color: #fff;
+  box-shadow: 0 8px 18px #8050ac20;
 }
 
 .save-button:hover:not(:disabled) {
-  background: #5140a8;
+  background: linear-gradient(100deg, #a77ed2, #8051b8);
+  box-shadow: 0 10px 22px #8050ac33;
+  transform: translateY(-1px);
 }
 
 .save-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
 }
 
-@media (max-width: 800px) {
+.state-panel {
+  margin: 24px 30px;
+  border: 1px solid var(--md-border, #e7d9f0);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--md-muted, #796a88);
+  text-align: center;
+}
+
+.secondary-button {
+  padding: 11px 16px;
+  border: 1px solid #dfc5ee;
+  border-radius: 999px;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+  color: var(--md-primary, #7950b5);
+}
+
+@media (max-width: 640px) {
+  .create-page,
+  .edit-page {
+    margin-bottom: 0;
+    border-radius: 20px;
+  }
+
+  .page-header {
+    padding: 18px 20px;
+  }
+
+  .measurement-form {
+    padding: 4px 20px 24px;
+  }
+
+  .form-section {
+    padding: 19px 0 20px;
+  }
+
+  .form-section h2 {
+    font-size: 17px;
+  }
+
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .form-section {
-    padding: 22px;
-  }
-
   .form-actions {
     flex-direction: column-reverse;
-    align-items: stretch;
   }
 
   .cancel-button,
   .save-button {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back-link,
+  .input-wrapper,
+  input[type='datetime-local'],
+  textarea,
+  .cancel-button,
+  .save-button {
+    transition: none;
+  }
+
+  .save-button:hover:not(:disabled) {
+    transform: none;
   }
 }
 </style>

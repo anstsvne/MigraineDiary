@@ -1,29 +1,72 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { deleteVitalMeasurement, getVitalMeasurements } from '@/api/vitalMeasurements'
+import DiaryIcon from '@/components/diary/DiaryIcon.vue'
+import VitalMeasurementDialog from '@/components/vitals/VitalMeasurementDialog.vue'
+import type { BodyPosition, VitalMeasurement } from '@/types/vitalMeasurement'
 
-import type { VitalMeasurement } from '@/types/vitalMeasurement'
+const route = useRoute()
+const router = useRouter()
+const measurementDialog = ref<InstanceType<typeof VitalMeasurementDialog> | null>(null)
+const modalMode = computed<'create' | 'edit'>(() =>
+  typeof route.query.edit === 'string' ? 'edit' : 'create',
+)
+const modalMeasurementId = computed(() =>
+  typeof route.query.edit === 'string' ? route.query.edit : null,
+)
+const modalAttackId = computed(() =>
+  typeof route.query.migraineAttackId === 'string' ? route.query.migraineAttackId : null,
+)
 
-// История измерений
+function openCreate(): void {
+  void router.push({ name: 'vital-measurements', query: { new: '1' } })
+}
+function openEdit(id: string): void {
+  void router.push({ name: 'vital-measurements', query: { edit: id } })
+}
+function onDialogClosed(): void {
+  if (route.query.new === '1' || typeof route.query.edit === 'string') {
+    void router.replace({ name: 'vital-measurements' })
+  }
+}
+function onDialogSaved(): void {
+  void loadMeasurements()
+}
+
+watch(
+  () => [route.name, route.query.new, route.query.edit],
+  async () => {
+    if (route.name !== 'vital-measurements') return
+    await nextTick()
+    if (route.query.new === '1' || typeof route.query.edit === 'string') {
+      await measurementDialog.value?.open()
+    } else {
+      measurementDialog.value?.close()
+    }
+  },
+  { immediate: true },
+)
+
 const measurements = ref<VitalMeasurement[]>([])
-
-// Состояние загрузки
 const loading = ref(false)
 const errorMessage = ref('')
 const actionError = ref('')
 const deletingId = ref<string | null>(null)
 
-// Пагинация
 const currentPage = ref(1)
 const pageSize = ref(10)
 const totalCount = ref(0)
 const totalPages = ref(0)
 
-// Защита от устаревших ответов API
 let latestRequestId = 0
 
-// Форматирование даты и времени
+const visibleCount = computed(() => measurements.value.length)
+const linkedCount = computed(() =>
+  measurements.value.filter((measurement) => measurement.migraineAttackId !== null).length,
+)
+
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric',
@@ -34,10 +77,15 @@ function formatDate(value: string): string {
   }).format(new Date(value))
 }
 
-// Загрузка истории измерений
+function bodyPositionLabel(position: BodyPosition | null): string {
+  if (position === 'Sitting') return 'Сидя'
+  if (position === 'Standing') return 'Стоя'
+  if (position === 'Lying') return 'Лёжа'
+  return 'Не указано'
+}
+
 async function loadMeasurements() {
   const requestId = ++latestRequestId
-
   loading.value = true
   errorMessage.value = ''
 
@@ -46,49 +94,36 @@ async function loadMeasurements() {
       page: currentPage.value,
       pageSize: pageSize.value,
     })
-
-    if (requestId !== latestRequestId) {
-      return
-    }
+    if (requestId !== latestRequestId) return
 
     measurements.value = response.items
     totalCount.value = response.totalCount
     totalPages.value = response.totalPages
   } catch (error) {
-    if (requestId !== latestRequestId) {
-      return
-    }
-
+    if (requestId !== latestRequestId) return
     measurements.value = []
     totalCount.value = 0
     totalPages.value = 0
-
     errorMessage.value =
       error instanceof Error ? error.message : 'Не удалось загрузить историю измерений.'
   } finally {
-    if (requestId === latestRequestId) {
-      loading.value = false
-    }
+    if (requestId === latestRequestId) loading.value = false
   }
 }
 
-// Переключение страниц
 function changePage(newPage: number) {
   if (loading.value || newPage < 1 || newPage > totalPages.value || newPage === currentPage.value) {
     return
   }
-
   currentPage.value = newPage
   void loadMeasurements()
 }
 
-// Изменение количества записей
 function changePageSize() {
   currentPage.value = 1
   void loadMeasurements()
 }
 
-// Удаление с подтверждением и обновлением списка
 async function removeMeasurement(id: string) {
   if (deletingId.value !== null || loading.value) return
 
@@ -102,13 +137,9 @@ async function removeMeasurement(id: string) {
 
   try {
     await deleteVitalMeasurement(id)
-
-    // После удаления последней карточки на странице
-    // возвращаемся на предыдущую страницу.
     if (measurements.value.length === 1 && currentPage.value > 1) {
       currentPage.value -= 1
     }
-
     await loadMeasurements()
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : 'Не удалось удалить измерение.'
@@ -123,33 +154,55 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="measurements-page">
-    <!-- Заголовок -->
-    <header class="page-header">
-      <div>
-        <span class="eyebrow">ДНЕВНИК ЗДОРОВЬЯ</span>
-
+  <div class="vitals-page">
+    <header class="vitals-hero">
+      <div class="hero-copy">
+        <span class="eyebrow">ЛИЧНЫЙ ДНЕВНИК</span>
         <h1>Давление и пульс</h1>
-
-        <p>Ведите историю измерений артериального давления и частоты сердечных сокращений.</p>
+        <p>Следите за изменениями показателей и отмечайте их связь с приступами мигрени.</p>
+        <button type="button" class="primary-button" @click="openCreate">
+          <DiaryIcon name="plus" :size="19" />
+          Добавить измерение
+        </button>
       </div>
-
-      <RouterLink to="/vital-measurements/new" class="add-button">
-        + Добавить измерение
-      </RouterLink>
+      <div class="hero-visual" aria-hidden="true">
+        <span class="hero-orbit hero-orbit-outer"></span>
+        <span class="hero-orbit hero-orbit-inner"></span>
+        <div class="hero-symbol"><DiaryIcon name="pulse" :size="46" /></div>
+      </div>
     </header>
 
-    <!-- Общая информация -->
-    <div class="summary-row">
-      <div class="summary-card">
-        <span>Всего измерений</span>
-
-        <strong>{{ totalCount }}</strong>
+    <section class="overview" aria-label="Сводка измерений">
+      <div class="overview-card">
+        <span class="overview-icon"><DiaryIcon name="history" :size="21" /></span>
+        <div>
+          <p>Всего измерений</p>
+          <strong>{{ totalCount }}</strong>
+        </div>
       </div>
+      <div class="overview-card">
+        <span class="overview-icon"><DiaryIcon name="pulse" :size="21" /></span>
+        <div>
+          <p>На этой странице</p>
+          <strong>{{ visibleCount }}</strong>
+        </div>
+      </div>
+      <div class="overview-card">
+        <span class="overview-icon"><DiaryIcon name="brain" :size="21" /></span>
+        <div>
+          <p>Связаны с приступом на странице</p>
+          <strong>{{ linkedCount }}</strong>
+        </div>
+      </div>
+    </section>
 
+    <div class="history-toolbar">
+      <div>
+        <span class="eyebrow">МОИ ЗАПИСИ</span>
+        <h2>История измерений</h2>
+      </div>
       <div class="page-size-field">
-        <label for="page-size"> Записей на странице </label>
-
+        <label for="page-size">Показывать</label>
         <select
           id="page-size"
           v-model.number="pageSize"
@@ -163,67 +216,61 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Ошибка выполнения действия -->
-    <div v-if="actionError" class="action-error" role="alert">
+    <div v-if="actionError" class="feedback feedback-error" role="alert">
       {{ actionError }}
     </div>
 
-    <!-- Загрузка -->
-    <section v-if="loading" class="state-panel" role="status">
-      <div class="spinner"></div>
-
-      <h2>Загрузка измерений</h2>
-
-      <p>Получаем данные из вашего дневника здоровья...</p>
+    <section v-if="loading" class="state-panel" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <h3>Загружаем измерения</h3>
+      <p>Получаем записи из вашего дневника здоровья.</p>
     </section>
 
-    <!-- Ошибка -->
     <section v-else-if="errorMessage" class="state-panel" role="alert">
-      <h2>Не удалось загрузить измерения</h2>
-
+      <span class="state-symbol"><DiaryIcon name="pulse" :size="36" /></span>
+      <h3>Не удалось загрузить измерения</h3>
       <p>{{ errorMessage }}</p>
-
-      <button type="button" class="secondary-button" @click="loadMeasurements">
+      <button class="secondary-button" type="button" @click="loadMeasurements">
         Повторить попытку
       </button>
     </section>
 
-    <!-- Нет измерений -->
-    <section v-else-if="measurements.length === 0" class="state-panel">
-      <span class="empty-icon" aria-hidden="true">♡</span>
-
-      <h2>Измерений пока нет</h2>
-
-      <p>
-        Здесь появятся ваши показатели артериального давления и пульса после добавления первой
-        записи.
-      </p>
+    <section v-else-if="measurements.length === 0" class="state-panel empty-state">
+      <div class="empty-circle" aria-hidden="true">
+        <div class="empty-circle-inner"><DiaryIcon name="pulse" :size="51" /></div>
+      </div>
+      <h3>Здесь появятся ваши измерения</h3>
+      <p>Запишите давление и пульс, чтобы наблюдать изменения и сравнивать самочувствие.</p>
+      <button type="button" class="primary-button empty-action" @click="openCreate">
+        <DiaryIcon name="plus" :size="19" />
+        Первое измерение
+      </button>
     </section>
 
-    <!-- История измерений -->
     <template v-else>
       <div class="measurements-list">
-        <article v-for="measurement in measurements" :key="measurement.id" class="measurement-card">
-          <div class="card-heading">
-            <div>
-              <span class="card-label"> ДАТА ИЗМЕРЕНИЯ </span>
-
-              <h2>
-                {{ formatDate(measurement.measuredAt) }}
-              </h2>
+        <article
+          v-for="measurement in measurements"
+          :key="measurement.id"
+          class="measurement-card"
+        >
+          <div class="card-head">
+            <div class="card-title">
+              <span class="date-icon" aria-hidden="true">
+                <DiaryIcon name="calendar" :size="21" />
+              </span>
+              <div>
+                <span class="card-caption">ИЗМЕРЕНИЕ</span>
+                <h3>{{ formatDate(measurement.measuredAt) }}</h3>
+              </div>
             </div>
-
             <div class="card-actions">
-              <RouterLink
-                :to="{ name: 'vital-measurement-edit', params: { id: measurement.id } }"
-                class="edit-button"
-              >
-                Редактировать
-              </RouterLink>
-
+              <button type="button" class="edit-button" @click="openEdit(measurement.id)">
+                Изменить
+              </button>
               <button
-                type="button"
                 class="delete-button"
+                type="button"
                 :disabled="deletingId !== null || loading"
                 @click="removeMeasurement(measurement.id)"
               >
@@ -233,49 +280,53 @@ onMounted(() => {
           </div>
 
           <div class="measurements-grid">
-            <!-- Давление -->
-            <div class="measurement-item">
-              <span class="item-label"> Артериальное давление </span>
-
-              <div class="measurement-value">
-                <strong>
-                  {{ measurement.systolicPressure }}
-                  /
-                  {{ measurement.diastolicPressure }}
-                </strong>
-
-                <span>мм рт. ст.</span>
+            <div class="metric metric-pressure">
+              <span class="metric-icon"><DiaryIcon name="pulse" :size="20" /></span>
+              <span class="metric-label">Артериальное давление</span>
+              <div class="metric-number">
+                <strong>{{ measurement.systolicPressure }}/{{ measurement.diastolicPressure }}</strong>
+                <small>мм рт. ст.</small>
               </div>
-
-              <p>Систолическое / диастолическое</p>
+              <p>Верхнее / нижнее</p>
             </div>
-
-            <!-- Пульс -->
-            <div class="measurement-item">
-              <span class="item-label"> Пульс </span>
-
-              <div class="measurement-value">
-                <strong>
-                  {{ measurement.pulse }}
-                </strong>
-
-                <span>уд/мин</span>
+            <div class="metric metric-pulse">
+              <span class="metric-icon"><DiaryIcon name="history" :size="20" /></span>
+              <span class="metric-label">Пульс</span>
+              <div class="metric-number">
+                <strong>{{ measurement.pulse }}</strong>
+                <small>уд/мин</small>
               </div>
-
               <p>Частота сердечных сокращений</p>
             </div>
           </div>
 
-          <!-- Заметки -->
-          <div v-if="measurement.notes" class="notes">
-            <span>Заметки</span>
+          <div class="measurement-context">
+            <span class="context-chip">
+              <DiaryIcon name="user" :size="16" />
+              {{ bodyPositionLabel(measurement.bodyPosition) }}
+            </span>
+            <RouterLink
+              v-if="measurement.migraineAttackId"
+              :to="{
+                name: 'migraine-attack-details',
+                params: { id: measurement.migraineAttackId },
+              }"
+              class="context-chip context-link"
+            >
+              <DiaryIcon name="brain" :size="16" />
+              Связанный приступ
+              <DiaryIcon name="right" :size="14" />
+            </RouterLink>
+            <span v-else class="context-chip context-muted">Без связи с приступом</span>
+          </div>
 
+          <div v-if="measurement.notes" class="notes">
+            <strong>Заметки</strong>
             <p>{{ measurement.notes }}</p>
           </div>
         </article>
       </div>
 
-      <!-- Пагинация -->
       <nav v-if="totalPages > 1" class="pagination" aria-label="Страницы истории измерений">
         <button
           type="button"
@@ -283,409 +334,320 @@ onMounted(() => {
           :disabled="currentPage === 1 || loading"
           @click="changePage(currentPage - 1)"
         >
-          ← Назад
+          <DiaryIcon name="left" :size="16" /> Назад
         </button>
-
-        <span> Страница {{ currentPage }} из {{ totalPages }} </span>
-
+        <span>Страница {{ currentPage }} из {{ totalPages }}</span>
         <button
           type="button"
           class="secondary-button"
           :disabled="currentPage === totalPages || loading"
           @click="changePage(currentPage + 1)"
         >
-          Вперёд →
+          Вперёд <DiaryIcon name="right" :size="16" />
         </button>
       </nav>
     </template>
   </div>
+  <VitalMeasurementDialog
+    ref="measurementDialog"
+    :mode="modalMode"
+    :measurement-id="modalMeasurementId"
+    :initial-attack-id="modalAttackId"
+    @saved="onDialogSaved"
+    @closed="onDialogClosed"
+  />
 </template>
 
 <style scoped>
-.measurements-page {
+.vitals-page {
   width: 100%;
+  color: var(--md-dark, #30223f);
 }
 
-.page-header {
+.vitals-hero {
+  position: relative;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
+  min-height: 258px;
   gap: 24px;
-  margin-bottom: 32px;
+  padding: clamp(24px, 4vw, 46px);
+  overflow: hidden;
+  border: 1px solid #e8d9f3;
+  border-radius: 28px;
+  background: linear-gradient(115deg, #f3e7fb 0%, #fbf7fe 65%, #f9f0fe 100%);
+  box-shadow: 0 9px 28px #5a37840b;
 }
 
+.hero-copy { position: relative; z-index: 1; max-width: 650px; }
 .eyebrow {
-  color: #6554bc;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 1px;
+  color: var(--md-primary, #7950b5);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
 }
-
-h1 {
-  margin: 12px 0;
-  color: #252e45;
-  font-size: clamp(26px, 3vw, 36px);
-  line-height: 1.25;
+.vitals-hero h1 {
+  margin: 14px 0 10px;
+  font-size: clamp(31px, 4.1vw, 46px);
+  font-weight: 800;
+  letter-spacing: -1.5px;
+  line-height: 1.12;
 }
-
-.page-header p {
-  max-width: 650px;
-  color: #737b8e;
-  line-height: 1.6;
+.vitals-hero p {
+  max-width: 510px;
+  margin: 0 0 25px;
+  color: var(--md-muted, #71647e);
+  font-size: 15px;
+  line-height: 1.65;
 }
-
-.add-button {
+.primary-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  padding: 13px 20px;
-  border-radius: 10px;
-  background: #6554bc;
-  color: #fff;
-  font: inherit;
-  font-weight: 600;
+  gap: 10px;
+  min-height: 47px;
+  padding: 11px 22px;
+  border: 0;
+  border-radius: 16px;
+  background: linear-gradient(110deg, #a272d0, #794ab2);
+  color: #fff !important;
+  font-size: 14px;
+  font-weight: 750;
+  text-decoration: none;
+  box-shadow: 0 6px 16px #8050b128;
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+.primary-button:hover { filter: brightness(1.05); transform: translateY(-1px); }
+.hero-visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 190px;
+  width: 190px;
+  height: 190px;
+}
+.hero-orbit {
+  position: absolute;
+  border: 2px solid #cfa9e7;
+  border-radius: 50%;
+}
+.hero-orbit-outer { inset: 3px; opacity: 0.45; }
+.hero-orbit-inner { inset: 21px; opacity: 0.6; border-style: dashed; }
+.hero-symbol {
+  display: grid;
+  place-items: center;
+  width: 109px;
+  height: 109px;
+  border-radius: 50%;
+  background: #fff9;
+  color: #8656bb;
+  box-shadow: 0 7px 25px #8050b11c;
+}
+
+.overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 22px 0 34px;
+}
+.overview-card {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  min-width: 0;
+  padding: 23px;
+  border: 1px solid var(--md-border, #e7ddef);
+  border-radius: 22px;
+  background: var(--md-card, #fffdfd);
+  box-shadow: 0 6px 21px #5a378409;
+}
+.overview-icon {
+  display: grid;
+  flex: 0 0 45px;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  border-radius: 15px;
+  background: #f2e7fa;
+  color: #8857bd;
+}
+.overview-card p { margin: 0 0 2px; color: var(--md-muted, #71647e); font-size: 12px; }
+.overview-card strong { display: block; font-size: 28px; line-height: 1.2; }
+
+.history-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+.history-toolbar h2 { margin: 5px 0 0; font-size: 24px; letter-spacing: -0.5px; }
+.page-size-field { display: flex; align-items: center; gap: 11px; }
+.page-size-field label { color: var(--md-muted, #71647e); font-size: 13px; }
+.page-size-field select {
+  width: 78px;
+  padding: 10px 12px;
+  border: 1px solid #e2d4eb;
+  border-radius: 13px;
+  background: #fff;
+  color: var(--md-dark, #30223f);
+}
+
+.measurements-list { display: grid; gap: 16px; }
+.measurement-card {
+  padding: clamp(20px, 3vw, 28px);
+  border: 1px solid var(--md-border, #e7ddef);
+  border-radius: 24px;
+  background: var(--md-card, #fffdfd);
+  box-shadow: 0 7px 24px #5a378409;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+.card-title { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.date-icon {
+  display: grid;
+  flex: 0 0 45px;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  border-radius: 15px;
+  background: #f2e8fb;
+  color: #8151b4;
+}
+.card-caption { color: #9a7eaf; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
+.card-title h3 { margin: 3px 0 0; font-size: clamp(16px, 2.2vw, 20px); font-weight: 750; }
+.card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.edit-button, .delete-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 39px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
 }
+.edit-button { border: 1px solid #e4d3ee; background: #f4eafc; color: #7848b1 !important; }
+.edit-button:hover { background: #eddef8; }
+.delete-button { border: 1px solid #f1d8dd; background: #fff7f9; color: #b34a69; }
+.delete-button:hover:not(:disabled) { background: #ffeef3; }
 
-.add-button:hover {
-  background: #5140a8;
-}
-
-/* Общая информация */
-
-.summary-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 20px;
-  margin-bottom: 26px;
-}
-
-.summary-card {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 30px;
-  min-width: 250px;
-  padding: 20px 24px;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 14px;
-}
-
-.summary-card span {
-  color: #737b8e;
-}
-
-.summary-card strong {
-  color: #44368e;
-  font-size: 28px;
-}
-
-.page-size-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.page-size-field label {
-  color: #596377;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.page-size-field select {
-  width: 85px;
-  padding: 11px;
-  border: 1px solid #d9ddea;
-  border-radius: 10px;
-  background: #fff;
-  color: #252e45;
-  font: inherit;
-}
-
-/* История измерений */
-
-.measurements-list {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.measurement-card {
-  padding: 28px;
-  background: #fff;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
-}
-
-.card-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 18px;
-  margin-bottom: 26px;
-}
-
-.card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.edit-button,
-.delete-button {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 42px;
-  padding: 10px 15px;
-  border-radius: 10px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.edit-button {
-  border: 1px solid #ded9f5;
-  background: #f2effd;
-  color: #6554bc;
-}
-
-.edit-button:hover {
-  background: #e7e1fc;
-}
-
-.delete-button {
-  border: 1px solid #f1c1c1;
-  background: white;
-  color: #ba3232;
-}
-
-.delete-button:hover:not(:disabled) {
-  background: #fff1f1;
-}
-
-.delete-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.action-error {
-  margin-bottom: 20px;
-  padding: 14px 18px;
-  border: 1px solid #f1c1c1;
-  border-radius: 10px;
-  background: #fff1f1;
-  color: #ba3232;
-  line-height: 1.5;
-}
-
-.card-label {
-  color: #8a90a2;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-}
-
-.card-heading h2 {
-  margin: 10px 0 0;
-  color: #252e45;
-  font-size: 20px;
-}
-
-.measurements-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
-}
-
-.measurement-item {
+.measurements-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.metric {
+  position: relative;
   min-width: 0;
-  padding: 22px;
-  border: 1px solid #eeebfc;
-  border-radius: 12px;
-  background: #f9f8fe;
+  padding: 20px;
+  border: 1px solid #efdef8;
+  border-radius: 19px;
+  background: linear-gradient(145deg, #f8f0fd, #fcf9fe);
 }
+.metric-pulse { border-color: #ede3f5; background: linear-gradient(145deg, #f6f1fb, #fdfafe); }
+.metric-icon { display: inline-flex; margin-bottom: 8px; color: #8958bd; }
+.metric-label { display: block; color: var(--md-muted, #71647e); font-size: 13px; font-weight: 600; }
+.metric-number { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; margin-top: 8px; }
+.metric-number strong { font-size: clamp(26px, 3vw, 34px); font-weight: 800; letter-spacing: -0.6px; }
+.metric-number small { color: #806b90; font-size: 12px; }
+.metric p { margin: 5px 0 0; color: #907b9d; font-size: 12px; }
 
-.item-label {
-  color: #737b8e;
-  font-size: 14px;
+.measurement-context { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 17px; }
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 31px;
+  padding: 6px 11px;
+  border: 1px solid #e9d8f3;
+  border-radius: 20px;
+  background: #faf4fd;
+  color: #785b8d;
+  font-size: 12px;
   font-weight: 600;
 }
-
-.measurement-value {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.measurement-value strong {
-  color: #44368e;
-  font-size: clamp(24px, 3vw, 30px);
-  font-weight: 700;
-}
-
-.measurement-value span {
-  color: #737b8e;
-  font-size: 14px;
-}
-
-.measurement-item p {
-  margin: 10px 0 0;
-  color: #8a90a2;
-  font-size: 12px;
-}
-
-.notes {
-  margin-top: 22px;
-  padding: 18px;
-  border-radius: 10px;
-  background: #f7f7fb;
-}
-
-.notes span {
-  color: #596377;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.notes p {
-  margin: 8px 0 0;
-  color: #596377;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* Загрузка и пустой список */
+.context-link { color: #7848b1 !important; text-decoration: none; }
+.context-link:hover { background: #f0e2f9; }
+.context-muted { border-color: #eee8f0; background: #faf8fb; color: #998a9e; }
+.notes { margin-top: 17px; padding: 16px 18px; border-radius: 15px; background: #f8f4fa; }
+.notes strong { color: #746086; font-size: 12px; }
+.notes p { margin: 6px 0 0; color: #5a4a69; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .state-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 64px 24px;
-  border: 1px solid #e9eaf0;
-  border-radius: 16px;
-  background: #fff;
+  min-height: 325px;
+  padding: 44px 24px;
+  border: 1px solid var(--md-border, #e7ddef);
+  border-radius: 26px;
+  background: #fffdfd;
   text-align: center;
+  box-shadow: 0 6px 25px #5a378408;
 }
-
-.state-panel h2 {
-  margin: 14px 0 8px;
-  color: #252e45;
-  font-size: 22px;
-}
-
-.state-panel p {
-  max-width: 460px;
-  color: #737b8e;
-  line-height: 1.6;
-}
-
-.empty-icon {
-  color: #6554bc;
-  font-size: 42px;
-}
-
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid #eeebfc;
-  border-top-color: #6554bc;
+.state-panel h3 { margin: 17px 0 6px; font-size: clamp(19px, 2.3vw, 24px); }
+.state-panel p { max-width: 440px; margin: 5px 0 18px; color: var(--md-muted, #71647e); font-size: 14px; line-height: 1.65; }
+.state-symbol { color: #8454b8; }
+.empty-state { min-height: 375px; justify-content: center; }
+.empty-circle {
+  display: grid;
+  place-items: center;
+  width: 138px;
+  height: 138px;
+  border: 10px solid #e8d4f5;
+  border-top-color: #b68bdf;
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  background: #faf5fd;
 }
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Кнопки и пагинация */
-
+.empty-circle-inner { display: grid; place-items: center; color: #8454b8; }
+.empty-action { margin-top: 5px; }
+.feedback-error { margin-bottom: 16px; padding: 14px 18px; border: 1px solid #f0cad8; border-radius: 15px; background: #fff2f7; color: #a53d63; }
+.spinner { width: 38px; height: 38px; border: 4px solid #ecddf4; border-top-color: #8857bd; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .secondary-button {
-  padding: 11px 16px;
-  border: 1px solid #ded9f5;
-  border-radius: 10px;
-  background: #fff;
-  color: #6554bc;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.secondary-button:hover:not(:disabled) {
-  background: #f0edfc;
-}
-
-.secondary-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.pagination {
-  display: flex;
-  justify-content: center;
+  display: inline-flex;
   align-items: center;
-  gap: 20px;
-  margin-top: 28px;
+  gap: 6px;
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 1px solid #decbeb;
+  border-radius: 13px;
+  background: #fff;
+  color: #7950b5;
+  font-size: 13px;
+  font-weight: 700;
 }
+.secondary-button:hover:not(:disabled) { background: #f4eafa; }
+.pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 24px; }
+.pagination span { color: var(--md-muted, #71647e); font-size: 13px; }
 
-.pagination span {
-  color: #737b8e;
-  font-size: 14px;
+@media (max-width: 1050px) {
+  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-card:last-child { grid-column: 1 / -1; }
 }
-
-/* Мобильная версия */
-
-@media (max-width: 800px) {
-  .page-header {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .add-button {
-    align-self: flex-start;
-    max-width: 100%;
-    white-space: normal;
-    text-align: center;
-  }
-
-  .summary-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .page-size-field {
-    justify-content: space-between;
-  }
-
-  .measurements-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .measurement-card {
-    padding: 20px;
-  }
-
-  .measurement-item {
-    padding: 18px;
-  }
-
-  .pagination {
-    gap: 10px;
-  }
+@media (max-width: 720px) {
+  .vitals-hero { padding: 26px 22px; min-height: auto; }
+  .hero-visual { display: none; }
+  .vitals-hero h1 { letter-spacing: -0.9px; }
+  .overview { grid-template-columns: 1fr; gap: 10px; margin-bottom: 28px; }
+  .overview-card:last-child { grid-column: auto; }
+  .overview-card { padding: 16px 18px; }
+  .history-toolbar { align-items: start; }
+  .measurements-grid { grid-template-columns: 1fr; }
+  .card-head { align-items: stretch; flex-direction: column; }
+  .card-actions { margin-left: 0; }
+  .card-actions > * { flex: 1; }
+  .metric { padding: 17px; }
+  .empty-circle { width: 110px; height: 110px; }
+  .state-panel { min-height: 320px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .primary-button { transition: none; }
+  .primary-button:hover { transform: none; }
+  .spinner { animation: none; }
 }
 </style>
