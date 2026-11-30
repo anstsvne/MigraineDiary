@@ -3,7 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MigraineDiary.Api.Contracts.Auth;
 using MigraineDiary.Api.Contracts.Common;
+using MigraineDiary.Api.Contracts.MigraineAttacks;
 using MigraineDiary.Api.Contracts.VitalMeasurements;
+using MigraineDiary.Api.Enums;
 using MigraineDiary.Api.Tests.Infrastructure;
 using Xunit;
 
@@ -883,6 +885,209 @@ public sealed class VitalMeasurementApiTests
     {
         using var response = await _client.GetAsync("/api/vital-measurements?minPulse=70&sortBy=pulse");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_WithMeasurementOutsideExactAttackPeriod_ShouldReturnBadRequest()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var startAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+        var endAt = new DateTimeOffset(2026, 11, 12, 14, 0, 0, TimeSpan.Zero);
+        var attackId = await CreateAttackWithPeriodAsync(token, startAt, endAt);
+
+        var request = new CreateVitalMeasurementRequest
+        {
+            SystolicPressure = 120,
+            DiastolicPressure = 80,
+            Pulse = 70,
+            MeasuredAt = endAt.AddMinutes(1),
+            MigraineAttackId = attackId
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Post, "/api/vital-measurements", token, request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty((await GetFilteredMeasurementsAsync(token, "")).Items);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(240)]
+    public async Task Create_WithMeasurementAtExactAttackBoundary_ShouldSucceed(int minutesFromStart)
+    {
+        var token = await CreateUserAndLoginAsync();
+        var startAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+        var endAt = startAt.AddHours(4);
+        var attackId = await CreateAttackWithPeriodAsync(token, startAt, endAt);
+
+        var measurement = await CreateLinkedMeasurementAsync(
+            token, attackId, startAt.AddMinutes(minutesFromStart));
+
+        Assert.Equal<Guid?>(attackId, measurement.MigraineAttackId);
+    }
+
+    [Fact]
+    public async Task Update_WithMeasurementOutsideLinkedAttackPeriod_ShouldKeepOriginalMeasurement()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var startAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+        var endAt = startAt.AddHours(4);
+        var attackId = await CreateAttackWithPeriodAsync(token, startAt, endAt);
+        var originalMeasuredAt = startAt.AddHours(1);
+        var measurement = await CreateLinkedMeasurementAsync(token, attackId, originalMeasuredAt);
+
+        var request = new
+        {
+            systolicPressure = 130,
+            diastolicPressure = 85,
+            pulse = 75,
+            measuredAt = endAt.AddMinutes(1),
+            notes = "This update must be rejected"
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Put,
+            $"/api/vital-measurements/{measurement.Id}",
+            token,
+            request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        using var getResponse = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"/api/vital-measurements/{measurement.Id}",
+            token);
+
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        var stored = await getResponse.Content.ReadFromJsonAsync<VitalMeasurementResponse>();
+        Assert.NotNull(stored);
+        Assert.Equal(attackId, stored.MigraineAttackId);
+        Assert.Equal(originalMeasuredAt, stored.MeasuredAt);
+        Assert.Equal(120, stored.SystolicPressure);
+    }
+
+    [Fact]
+    public async Task Update_WithNewAttackOutsideMeasurementPeriod_ShouldKeepOriginalLink()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var firstAttackId = await CreateFilterAttackAsync(token);
+        var secondAttackId = await CreateAttackWithPeriodAsync(
+            token,
+            new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 11, 13, 14, 0, 0, TimeSpan.Zero));
+
+        var measurement = await CreateLinkedMeasurementAsync(
+            token,
+            firstAttackId,
+            new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero));
+
+        var request = new
+        {
+            systolicPressure = 130,
+            diastolicPressure = 85,
+            pulse = 75,
+            measuredAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero),
+            migraineAttackId = secondAttackId,
+            notes = "Invalid relink"
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Put,
+            $"/api/vital-measurements/{measurement.Id}",
+            token,
+            request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        using var getResponse = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"/api/vital-measurements/{measurement.Id}",
+            token);
+
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        var stored = await getResponse.Content.ReadFromJsonAsync<VitalMeasurementResponse>();
+        Assert.NotNull(stored);
+        Assert.Equal(firstAttackId, stored.MigraineAttackId);
+        Assert.Equal(120, stored.SystolicPressure);
+    }
+
+    [Fact]
+    public async Task Create_WithMeasurementOutsideDateOnlyAttackRange_ShouldReturnBadRequest()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var attackId = await CreateFilterAttackAsync(token);
+
+        var request = new CreateVitalMeasurementRequest
+        {
+            SystolicPressure = 120,
+            DiastolicPressure = 80,
+            Pulse = 70,
+            MeasuredAt = new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.Zero),
+            MigraineAttackId = attackId
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Post, "/api/vital-measurements", token, request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private async Task<Guid> CreateAttackWithPeriodAsync(
+        string token,
+        DateTimeOffset startAt,
+        DateTimeOffset endAt)
+    {
+        var response = await SendAuthorizedAsync(
+            HttpMethod.Post,
+            "/api/migraine-attacks",
+            token,
+            new CreateMigraineAttackRequest
+            {
+                StartDate = DateOnly.FromDateTime(startAt.UtcDateTime),
+                EndDate = DateOnly.FromDateTime(endAt.UtcDateTime),
+                StartAt = startAt,
+                EndAt = endAt,
+                Intensity = 5,
+                PainLocation = PainLocation.LeftSide
+            });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var attack = await response.Content.ReadFromJsonAsync<MigraineAttackResponse>(
+            new System.Text.Json.JsonSerializerOptions(
+                System.Text.Json.JsonSerializerDefaults.Web)
+            {
+                Converters =
+                {
+                    new System.Text.Json.Serialization.JsonStringEnumConverter()
+                }
+            });
+        Assert.NotNull(attack);
+        return attack.Id;
+    }
+
+    private async Task<VitalMeasurementResponse> CreateLinkedMeasurementAsync(
+        string token,
+        Guid attackId,
+        DateTimeOffset measuredAt)
+    {
+        var response = await SendAuthorizedAsync(
+            HttpMethod.Post,
+            "/api/vital-measurements",
+            token,
+            new CreateVitalMeasurementRequest
+            {
+                SystolicPressure = 120,
+                DiastolicPressure = 80,
+                Pulse = 70,
+                MeasuredAt = measuredAt,
+                MigraineAttackId = attackId
+            });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var measurement = await response.Content.ReadFromJsonAsync<VitalMeasurementResponse>();
+        Assert.NotNull(measurement);
+        return measurement;
     }
 
     private async Task<PagedResponse<VitalMeasurementResponse>> GetFilteredMeasurementsAsync(string token, string query)

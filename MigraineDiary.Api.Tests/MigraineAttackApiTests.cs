@@ -241,6 +241,128 @@ public sealed class MigraineAttackApiTests
     }
 
     [Fact]
+    public async Task Update_WithNewPeriodExcludingLinkedMeasurement_ShouldReturnBadRequestAndKeepAttack()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var startAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+        var endAt = startAt.AddHours(4);
+        var created = await CreateAttackAsync(
+            token,
+            CreateAttackRequest(startAt, endAt, 5, PainLocation.LeftSide, "Linked attack"));
+
+        var measuredAt = startAt.AddHours(1);
+        await CreateLinkedMeasurementAsync(token, created.Id, measuredAt);
+
+        var updateRequest = new UpdateMigraineAttackRequest
+        {
+            StartAt = measuredAt.AddMinutes(1),
+            EndAt = endAt,
+            Intensity = created.Intensity,
+            PainLocation = created.PainLocation,
+            PainLocationDescription = created.PainLocationDescription,
+            Notes = created.Notes
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Put,
+            $"/api/migraine-attacks/{created.Id}",
+            token,
+            updateRequest);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        using var getResponse = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"/api/migraine-attacks/{created.Id}",
+            token);
+
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        var stored = await ReadJsonAsync<MigraineAttackResponse>(getResponse);
+        Assert.NotNull(stored);
+        Assert.Equal(startAt, stored.StartAt);
+        Assert.Equal(endAt, stored.EndAt);
+        Assert.Single(stored.VitalMeasurements!);
+    }
+
+    [Fact]
+    public async Task Update_WithNewPeriodIncludingLinkedMeasurementAtBoundary_ShouldSucceed()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var startAt = new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+        var endAt = startAt.AddHours(4);
+        var created = await CreateAttackAsync(
+            token,
+            CreateAttackRequest(startAt, endAt, 5, PainLocation.LeftSide, "Boundary attack"));
+
+        var measuredAt = startAt.AddHours(1);
+        await CreateLinkedMeasurementAsync(token, created.Id, measuredAt);
+
+        var updateRequest = new UpdateMigraineAttackRequest
+        {
+            StartAt = measuredAt,
+            EndAt = endAt,
+            Intensity = created.Intensity,
+            PainLocation = created.PainLocation,
+            PainLocationDescription = created.PainLocationDescription,
+            Notes = created.Notes
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Put,
+            $"/api/migraine-attacks/{created.Id}",
+            token,
+            updateRequest);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await ReadJsonAsync<MigraineAttackResponse>(response);
+        Assert.NotNull(updated);
+        Assert.Equal(measuredAt, updated.StartAt);
+        Assert.Single(updated.VitalMeasurements!);
+    }
+
+    [Fact]
+    public async Task Update_WithDateOnlyPeriodExcludingLinkedMeasurement_ShouldReturnBadRequest()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var day = new DateOnly(2026, 11, 12);
+        var created = await CreateAttackAsync(token, CalendarRequest(day, day));
+        await CreateLinkedMeasurementAsync(
+            token,
+            created.Id,
+            new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero));
+
+        var updateRequest = new UpdateMigraineAttackRequest
+        {
+            StartDate = day.AddDays(1),
+            EndDate = day.AddDays(1),
+            Intensity = created.Intensity,
+            PainLocation = created.PainLocation,
+            PainLocationDescription = created.PainLocationDescription,
+            Notes = created.Notes
+        };
+
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Put,
+            $"/api/migraine-attacks/{created.Id}",
+            token,
+            updateRequest);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        using var getResponse = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"/api/migraine-attacks/{created.Id}",
+            token);
+
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        var stored = await ReadJsonAsync<MigraineAttackResponse>(getResponse);
+        Assert.NotNull(stored);
+        Assert.Equal(day, stored.StartDate);
+        Assert.Equal(day, stored.EndDate);
+        Assert.Single(stored.VitalMeasurements!);
+    }
+
+    [Fact]
     public async Task Delete_ShouldRemoveAttack()
     {
         var token =
@@ -1870,6 +1992,31 @@ public sealed class MigraineAttackApiTests
         Assert.NotNull(result);
 
         return result;
+    }
+
+    private async Task<Guid> CreateLinkedMeasurementAsync(
+        string token,
+        Guid attackId,
+        DateTimeOffset measuredAt)
+    {
+        using var response = await SendAuthorizedAsync(
+            HttpMethod.Post,
+            "/api/vital-measurements",
+            token,
+            new
+            {
+                systolicPressure = 120,
+                diastolicPressure = 80,
+                pulse = 70,
+                measuredAt,
+                migraineAttackId = attackId,
+                notes = "Linked measurement integration test"
+            });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("id").GetGuid();
     }
 
     private async Task<string>
