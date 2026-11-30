@@ -689,6 +689,37 @@ public sealed class MigraineAttackService
             request.StartAt,
             request.EndAt);
 
+        var periodChanged =
+            attack.StartDate != period.StartDate ||
+            attack.EndDate != period.EndDate ||
+            attack.StartAt != period.StartAt ||
+            attack.EndAt != period.EndAt;
+
+        if (periodChanged)
+        {
+            var linkedMeasurementTimes = await _dbContext.VitalMeasurements
+                .AsNoTracking()
+                .Where(x =>
+                    x.MigraineAttackId == attackId &&
+                    x.UserId == userId)
+                .Select(x => x.MeasuredAt)
+                .ToListAsync(cancellationToken);
+
+            var containsOutOfPeriodMeasurement = linkedMeasurementTimes.Any(
+                measuredAt => !MigraineAttackPeriodValidator.IsWithinPeriod(
+                    measuredAt,
+                    period.StartDate,
+                    period.EndDate,
+                    period.StartAt,
+                    period.EndAt));
+
+            if (containsOutOfPeriodMeasurement)
+            {
+                throw new ArgumentException(
+                    "Нельзя изменить период приступа: одно или несколько связанных измерений давления и пульса окажутся за его пределами. Сначала измените дату измерения или снимите привязку.");
+            }
+        }
+
         var requestedSymptoms =
             await ValidateAndNormalizeSymptomsAsync(
                 request.Symptoms,

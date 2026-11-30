@@ -278,9 +278,12 @@ public sealed class VitalMeasurementService
                 "Measurement date and time are required.");
         }
 
-        await ValidateAttackOwnershipAsync(
+        var measuredAt = request.MeasuredAt.Value.ToUniversalTime();
+
+        await ValidateAttackPeriodAsync(
             userId,
             request.MigraineAttackId,
+            measuredAt,
             cancellationToken);
 
         var measurement =
@@ -300,9 +303,7 @@ public sealed class VitalMeasurementService
                 Pulse =
                     request.Pulse,
 
-                MeasuredAt =
-                    request.MeasuredAt.Value
-                        .ToUniversalTime(),
+                MeasuredAt = measuredAt,
 
                 Notes =
                     NormalizeNotes(
@@ -344,13 +345,21 @@ public sealed class VitalMeasurementService
             return null;
         }
 
+        var measuredAt = request.MeasuredAt.Value.ToUniversalTime();
+        var attackId = request.HasMigraineAttackId
+            ? request.MigraineAttackId
+            : measurement.MigraineAttackId;
+
+        // Validate the effective link and new timestamp before mutating the entity.
+        // This also covers changing the date/time of an already linked measurement.
+        await ValidateAttackPeriodAsync(
+            userId,
+            attackId,
+            measuredAt,
+            cancellationToken);
+
         if (request.HasMigraineAttackId)
         {
-            await ValidateAttackOwnershipAsync(
-                userId,
-                request.MigraineAttackId,
-                cancellationToken);
-
             measurement.MigraineAttackId =
                 request.MigraineAttackId;
         }
@@ -370,9 +379,7 @@ public sealed class VitalMeasurementService
         measurement.Pulse =
             request.Pulse;
 
-        measurement.MeasuredAt =
-            request.MeasuredAt.Value
-                .ToUniversalTime();
+        measurement.MeasuredAt = measuredAt;
 
         measurement.Notes =
             NormalizeNotes(
@@ -446,9 +453,10 @@ public sealed class VitalMeasurementService
         };
     }
 
-    private async Task ValidateAttackOwnershipAsync(
+    private async Task ValidateAttackPeriodAsync(
         Guid userId,
         Guid? attackId,
+        DateTimeOffset measuredAt,
         CancellationToken cancellationToken)
     {
         if (!attackId.HasValue)
@@ -456,15 +464,27 @@ public sealed class VitalMeasurementService
             return;
         }
 
-        var belongsToUser = await _dbContext.MigraineAttacks
-            .AnyAsync(
+        var attack = await _dbContext.MigraineAttacks
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
                 x => x.Id == attackId.Value && x.UserId == userId,
                 cancellationToken);
 
-        if (!belongsToUser)
+        if (attack is null)
         {
             throw new ArgumentException(
                 "Указанный приступ мигрени не найден или недоступен.");
+        }
+
+        if (!MigraineAttackPeriodValidator.IsWithinPeriod(
+                measuredAt,
+                attack.StartDate,
+                attack.EndDate,
+                attack.StartAt,
+                attack.EndAt))
+        {
+            throw new ArgumentException(
+                "Дата и время измерения должны попадать в период выбранного приступа мигрени.");
         }
     }
 
