@@ -3,10 +3,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useRoute } from 'vue-router'
 
-import { getMigraineAttacks } from '@/api/migraineAttacks'
+import { getMigraineAttackStatistics, getMigraineAttacks } from '@/api/migraineAttacks'
 
 import type {
+  MedicationEffectiveness,
   MigraineAttack,
+  MigraineAttackStatistics,
   PainLocation,
 } from '@/types/migraineAttack'
 
@@ -99,6 +101,7 @@ const loading = ref(true)
 const error = ref('')
 
 let generation = 0
+let medicationStatisticsGeneration = 0
 
 async function loadAttacks() {
   const request = ++generation
@@ -140,6 +143,7 @@ onMounted(loadAttacks)
 
 onBeforeUnmount(() => {
   generation++
+  medicationStatisticsGeneration++
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
 })
 
@@ -266,6 +270,115 @@ const symptomCounts = computed(() => {
   return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
 })
 
+type MedicationEffectivenessSummary = {
+  medicationId: string
+  medicationName: string
+  counts: Record<MedicationEffectiveness, number>
+  total: number
+}
+
+const effectivenessStatuses: {
+  value: MedicationEffectiveness
+  label: string
+  shortLabel: string
+  tone: string
+}[] = [
+  { value: 'Helped', label: 'Помог', shortLabel: 'Помог', tone: 'helped' },
+  { value: 'PartiallyHelped', label: 'Помог частично', shortLabel: 'Частично', tone: 'partial' },
+  { value: 'DidNotHelp', label: 'Не помог', shortLabel: 'Не помог', tone: 'no-help' },
+  { value: 'NotAssessed', label: 'Не оценено', shortLabel: 'Не оценено', tone: 'not-assessed' },
+]
+
+const medicationStatistics = ref<MigraineAttackStatistics | null>(null)
+const medicationStatisticsLoading = ref(false)
+const medicationStatisticsError = ref('')
+
+const effectivenessTotals = computed<Record<MedicationEffectiveness, number>>(() => {
+  const counts: Record<MedicationEffectiveness, number> = {
+    NotAssessed: 0,
+    Helped: 0,
+    PartiallyHelped: 0,
+    DidNotHelp: 0,
+  }
+  for (const item of medicationStatistics.value?.medicationEffectiveness ?? []) {
+    counts[item.effectiveness] += item.count
+  }
+  return counts
+})
+
+const assessedMedicationIntakes = computed(
+  () =>
+    effectivenessTotals.value.Helped +
+    effectivenessTotals.value.PartiallyHelped +
+    effectivenessTotals.value.DidNotHelp,
+)
+
+const positiveEffectRate = computed(() => {
+  const assessed = assessedMedicationIntakes.value
+  if (assessed === 0) return null
+  return Math.round(
+    ((effectivenessTotals.value.Helped + effectivenessTotals.value.PartiallyHelped) / assessed) *
+      100,
+  )
+})
+
+const medicationEffectivenessByMedication = computed<MedicationEffectivenessSummary[]>(() => {
+  const groups = new Map<string, MedicationEffectivenessSummary>()
+  for (const item of medicationStatistics.value?.medicationEffectiveness ?? []) {
+    let group = groups.get(item.medicationId)
+    if (!group) {
+      group = {
+        medicationId: item.medicationId,
+        medicationName: item.medicationName,
+        counts: { NotAssessed: 0, Helped: 0, PartiallyHelped: 0, DidNotHelp: 0 },
+        total: 0,
+      }
+      groups.set(item.medicationId, group)
+    }
+    group.counts[item.effectiveness] += item.count
+    group.total += item.count
+  }
+  return [...groups.values()].sort(
+    (a, b) => b.total - a.total || a.medicationName.localeCompare(b.medicationName, 'ru'),
+  )
+})
+
+function intakeLabel(count: number) {
+  const lastTwoDigits = count % 100
+  if (lastTwoDigits >= 11 && lastTwoDigits <= 14) return `${count} приёмов`
+  switch (count % 10) {
+    case 1:
+      return `${count} приём`
+    case 2:
+    case 3:
+    case 4:
+      return `${count} приёма`
+    default:
+      return `${count} приёмов`
+  }
+}
+
+async function loadMedicationStatistics() {
+  const request = ++medicationStatisticsGeneration
+  const fromDate = month.value
+  const toDate = addDays(shiftMonth(month.value, 1), -1)
+  medicationStatisticsLoading.value = true
+  medicationStatisticsError.value = ''
+
+  try {
+    const result = await getMigraineAttackStatistics({ fromDate, toDate })
+    if (request !== medicationStatisticsGeneration) return
+    medicationStatistics.value = result
+  } catch (e) {
+    if (request === medicationStatisticsGeneration) {
+      medicationStatisticsError.value =
+        e instanceof Error ? e.message : 'Не удалось загрузить эффективность препаратов.'
+    }
+  } finally {
+    if (request === medicationStatisticsGeneration) medicationStatisticsLoading.value = false
+  }
+}
+
 const quickDialog = ref<InstanceType<typeof MigraineAttackDialog> | null>(null)
 const notice = ref('')
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null
@@ -281,6 +394,19 @@ async function onCreated(day: string) {
   showNotice('Приступ сохранён.')
   await loadAttacks()
 }
+watch(
+  [view, month],
+  () => {
+    if (view.value !== 'statistics') {
+      medicationStatisticsGeneration++
+      medicationStatisticsLoading.value = false
+      return
+    }
+    void loadMedicationStatistics()
+  },
+  { immediate: true },
+)
+
 watch(view, () => quickDialog.value?.close())
 </script>
 
@@ -537,6 +663,98 @@ watch(view, () => quickDialog.value?.close())
           </div>
           <div class="bar">
             <i :style="{ width: `${(count / Math.max(1, monthAttacks.length)) * 100}%` }" />
+          </div>
+        </div>
+      </section>
+
+      <section v-if="view === 'statistics'" class="panel effectiveness-panel">
+        <div class="effectiveness-heading">
+          <div>
+            <h2>Эффективность препаратов</h2>
+            <p class="muted small">
+              Результаты приёмов препаратов за {{ monthLabel(month).toLowerCase() }}.
+            </p>
+          </div>
+        </div>
+
+        <p v-if="medicationStatisticsLoading" class="muted" role="status">
+          Загрузка статистики эффективности…
+        </p>
+
+        <div v-else-if="medicationStatisticsError" class="error" role="alert">
+          {{ medicationStatisticsError }}
+          <button type="button" class="secondary" @click="loadMedicationStatistics">
+            Повторить
+          </button>
+        </div>
+
+        <p v-else-if="!medicationEffectivenessByMedication.length" class="muted effectiveness-empty">
+          За выбранный месяц нет записей о приёме препаратов.
+        </p>
+
+        <div v-else>
+          <div class="effectiveness-summary">
+            <div
+              v-for="status in effectivenessStatuses"
+              :key="status.value"
+              class="effectiveness-stat"
+              :class="`is-${status.tone}`"
+            >
+              <strong>{{ effectivenessTotals[status.value] }}</strong>
+              <span>{{ status.label }}</span>
+            </div>
+          </div>
+
+          <div class="effectiveness-rate">
+            <div>
+              <strong>Положительный эффект</strong>
+              <span>
+                Доля приёмов, когда препарат помог полностью или частично. Неоценённые приёмы
+                исключены.
+              </span>
+            </div>
+            <strong class="effectiveness-rate-value">
+              {{ positiveEffectRate === null ? '—' : `${positiveEffectRate}%` }}
+            </strong>
+          </div>
+
+          <div class="medication-effectiveness-list">
+            <div
+              v-for="medication in medicationEffectivenessByMedication"
+              :key="medication.medicationId"
+              class="medication-effectiveness-item"
+            >
+              <div class="medication-effectiveness-heading">
+                <strong>{{ medication.medicationName }}</strong>
+                <span>{{ intakeLabel(medication.total) }}</span>
+              </div>
+
+              <div
+                class="effectiveness-bar"
+                role="img"
+                :aria-label="`Распределение результатов приёма препарата ${medication.medicationName}`"
+              >
+                <span
+                  v-for="status in effectivenessStatuses"
+                  :key="status.value"
+                  :class="`effectiveness-segment segment-${status.tone}`"
+                  :style="{
+                    width: `${(medication.counts[status.value] / medication.total) * 100}%`,
+                  }"
+                />
+              </div>
+
+              <div class="effectiveness-counts">
+                <span
+                  v-for="status in effectivenessStatuses"
+                  :key="status.value"
+                  :class="`count-${status.tone}`"
+                >
+                  <i />
+                  {{ status.shortLabel }}: {{ medication.counts[status.value] }}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -924,6 +1142,136 @@ watch(view, () => quickDialog.value?.close())
   height: 100%;
   background: #9769c5;
 }
+.effectiveness-panel {
+  grid-column: 1 / -1;
+}
+.effectiveness-heading {
+  margin-bottom: 18px;
+}
+.effectiveness-heading h2 {
+  margin-bottom: 5px;
+}
+.effectiveness-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.effectiveness-stat {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--md-border);
+  border-radius: 16px;
+  background: var(--md-card);
+}
+.effectiveness-stat strong {
+  font-size: 25px;
+  line-height: 1.15;
+}
+.effectiveness-stat span {
+  color: var(--md-muted);
+  font-size: 12px;
+}
+.effectiveness-stat.is-helped strong { color: #418b68; }
+.effectiveness-stat.is-partial strong { color: #a67b2f; }
+.effectiveness-stat.is-no-help strong { color: #b85b65; }
+.effectiveness-stat.is-not-assessed strong { color: var(--md-muted); }
+.effectiveness-rate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 4px 0 24px;
+  padding: 15px 17px;
+  border-radius: 15px;
+  background: var(--md-soft);
+}
+.effectiveness-rate > div {
+  display: grid;
+  gap: 4px;
+}
+.effectiveness-rate > div strong {
+  color: var(--md-dark);
+  font-size: 14px;
+}
+.effectiveness-rate > div span {
+  color: var(--md-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.effectiveness-rate .effectiveness-rate-value {
+  flex-shrink: 0;
+  color: var(--md-primary);
+  font-size: 25px;
+}
+.medication-effectiveness-list {
+  display: grid;
+  gap: 22px;
+}
+.medication-effectiveness-item {
+  min-width: 0;
+}
+.medication-effectiveness-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+.medication-effectiveness-heading strong {
+  min-width: 0;
+  color: var(--md-dark);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.medication-effectiveness-heading span {
+  flex-shrink: 0;
+  color: var(--md-muted);
+  font-size: 12px;
+}
+.effectiveness-bar {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--md-soft);
+}
+.effectiveness-segment {
+  display: block;
+  flex: 0 0 auto;
+  height: 100%;
+}
+.segment-helped, .count-helped i { background: #55a981; }
+.segment-partial, .count-partial i { background: #d9b66d; }
+.segment-no-help, .count-no-help i { background: #d77c83; }
+.segment-not-assessed, .count-not-assessed i { background: #b9b2c4; }
+.effectiveness-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  margin-top: 9px;
+}
+.effectiveness-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--md-muted);
+  font-size: 11px;
+}
+.effectiveness-counts i {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+}
+.effectiveness-empty {
+  padding: 12px 0 4px;
+}
+
 .notice,
 .error {
   padding: 12px 15px;
