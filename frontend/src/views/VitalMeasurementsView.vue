@@ -2,10 +2,19 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { deleteVitalMeasurement, getVitalMeasurements } from '@/api/vitalMeasurements'
+import {
+  deleteVitalMeasurement,
+  getVitalMeasurementStatistics,
+  getVitalMeasurements,
+} from '@/api/vitalMeasurements'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 import VitalMeasurementDialog from '@/components/vitals/VitalMeasurementDialog.vue'
-import type { BodyPosition, VitalMeasurement } from '@/types/vitalMeasurement'
+import type {
+  BodyPosition,
+  VitalMeasurement,
+  VitalMeasurementStatistics,
+  VitalMeasurementStatisticsPeriod,
+} from '@/types/vitalMeasurement'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +42,7 @@ function onDialogClosed(): void {
 }
 function onDialogSaved(): void {
   void loadMeasurements()
+  void loadStatistics()
 }
 
 watch(
@@ -61,6 +71,20 @@ const totalCount = ref(0)
 const totalPages = ref(0)
 
 let latestRequestId = 0
+let latestStatisticsRequestId = 0
+
+type StatisticsRange = '7' | '30' | '90' | 'all'
+
+const statisticsRange = ref<StatisticsRange>('30')
+const statisticsRangeOptions: { value: StatisticsRange; label: string }[] = [
+  { value: '7', label: '7 дней' },
+  { value: '30', label: '30 дней' },
+  { value: '90', label: '90 дней' },
+  { value: 'all', label: 'Всё время' },
+]
+const statistics = ref<VitalMeasurementStatistics | null>(null)
+const statisticsLoading = ref(false)
+const statisticsError = ref('')
 
 const visibleCount = computed(() => measurements.value.length)
 const linkedCount = computed(() =>
@@ -83,6 +107,60 @@ function bodyPositionLabel(position: BodyPosition | null): string {
   if (position === 'Lying') return 'Лёжа'
   return 'Не указано'
 }
+
+function getStatisticsPeriod(): VitalMeasurementStatisticsPeriod {
+  if (statisticsRange.value === 'all') return {}
+
+  const to = new Date()
+  const from = new Date(to.getTime() - Number(statisticsRange.value) * 24 * 60 * 60 * 1000)
+
+  return { from: from.toISOString(), to: to.toISOString() }
+}
+
+async function loadStatistics(): Promise<void> {
+  const requestId = ++latestStatisticsRequestId
+  statisticsLoading.value = true
+  statisticsError.value = ''
+
+  try {
+    const result = await getVitalMeasurementStatistics(getStatisticsPeriod())
+    if (requestId !== latestStatisticsRequestId) return
+    statistics.value = result
+  } catch (error) {
+    if (requestId !== latestStatisticsRequestId) return
+    statistics.value = null
+    statisticsError.value =
+      error instanceof Error ? error.message : 'Не удалось загрузить статистику измерений.'
+  } finally {
+    if (requestId === latestStatisticsRequestId) statisticsLoading.value = false
+  }
+}
+
+function formatStatistic(value: number | null): string {
+  if (value === null) return '—'
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(value)
+}
+
+function formatRange(min: number | null, max: number | null): string {
+  if (min === null || max === null) return '—'
+  return String(min) + '–' + String(max)
+}
+
+function measurementCountLabel(count: number): string {
+  const lastTwoDigits = count % 100
+  if (lastTwoDigits >= 11 && lastTwoDigits <= 14) return 'измерений'
+  switch (count % 10) {
+    case 1: return 'измерение'
+    case 2:
+    case 3:
+    case 4: return 'измерения'
+    default: return 'измерений'
+  }
+}
+
+watch(statisticsRange, () => {
+  void loadStatistics()
+})
 
 async function loadMeasurements() {
   const requestId = ++latestRequestId
@@ -141,6 +219,7 @@ async function removeMeasurement(id: string) {
       currentPage.value -= 1
     }
     await loadMeasurements()
+    await loadStatistics()
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : 'Не удалось удалить измерение.'
   } finally {
@@ -150,6 +229,7 @@ async function removeMeasurement(id: string) {
 
 onMounted(() => {
   void loadMeasurements()
+  void loadStatistics()
 })
 </script>
 
@@ -193,6 +273,81 @@ onMounted(() => {
           <p>Связаны с приступом на странице</p>
           <strong>{{ linkedCount }}</strong>
         </div>
+      </div>
+    </section>
+
+    <section class="statistics-panel" aria-labelledby="statistics-title">
+      <div class="statistics-heading">
+        <div>
+          <span class="eyebrow">АНАЛИТИКА</span>
+          <h2 id="statistics-title">Статистика давления и пульса</h2>
+          <p>Сводные показатели за выбранный период.</p>
+        </div>
+        <div class="statistics-period-field">
+          <label for="statistics-period">Период</label>
+          <select id="statistics-period" v-model="statisticsRange">
+            <option v-for="option in statisticsRangeOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div v-if="statisticsLoading" class="statistics-state" role="status" aria-live="polite">
+        <div class="spinner statistics-spinner" aria-hidden="true"></div>
+        <span>Загружаем статистику измерений…</span>
+      </div>
+      <div v-else-if="statisticsError" class="statistics-state statistics-error" role="alert">
+        <p>{{ statisticsError }}</p>
+        <button class="secondary-button" type="button" @click="loadStatistics">Повторить</button>
+      </div>
+      <div v-else-if="!statistics || statistics.measurementCount === 0" class="statistics-state statistics-empty">
+        <span class="statistics-empty-icon"><DiaryIcon name="pulse" :size="25" /></span>
+        <div>
+          <strong>Нет измерений за выбранный период</strong>
+          <p>Добавьте измерение или выберите другой период.</p>
+        </div>
+      </div>
+      <div v-else class="statistics-grid">
+        <article class="statistics-card statistics-pressure-card">
+          <div class="statistics-card-heading">
+            <span class="statistics-icon"><DiaryIcon name="pulse" :size="20" /></span>
+            <div><strong>Среднее давление</strong><span>Верхнее / нижнее</span></div>
+          </div>
+          <div class="statistics-main-value">
+            <strong>{{ formatStatistic(statistics.averageSystolicPressure) }} / {{ formatStatistic(statistics.averageDiastolicPressure) }}</strong>
+            <span>мм рт. ст.</span>
+          </div>
+          <div class="statistics-ranges">
+            <div><span>Систолическое</span><strong>{{ formatRange(statistics.minSystolicPressure, statistics.maxSystolicPressure) }}</strong></div>
+            <div><span>Диастолическое</span><strong>{{ formatRange(statistics.minDiastolicPressure, statistics.maxDiastolicPressure) }}</strong></div>
+          </div>
+        </article>
+
+        <article class="statistics-card statistics-pulse-card">
+          <div class="statistics-card-heading">
+            <span class="statistics-icon"><DiaryIcon name="history" :size="20" /></span>
+            <div><strong>Средний пульс</strong><span>Частота сердечных сокращений</span></div>
+          </div>
+          <div class="statistics-main-value">
+            <strong>{{ formatStatistic(statistics.averagePulse) }}</strong><span>уд/мин</span>
+          </div>
+          <div class="statistics-single-range">
+            <span>Минимум — максимум</span>
+            <strong>{{ formatRange(statistics.minPulse, statistics.maxPulse) }} уд/мин</strong>
+          </div>
+        </article>
+
+        <article class="statistics-card statistics-count-card">
+          <div class="statistics-card-heading">
+            <span class="statistics-icon"><DiaryIcon name="calendar" :size="20" /></span>
+            <div><strong>Измерения</strong><span>За выбранный период</span></div>
+          </div>
+          <div class="statistics-main-value statistics-count-value">
+            <strong>{{ statistics.measurementCount }}</strong><span>{{ measurementCountLabel(statistics.measurementCount) }}</span>
+          </div>
+          <p class="statistics-count-note">Данные учитываются только для вашей учётной записи.</p>
+        </article>
       </div>
     </section>
 
@@ -474,6 +629,123 @@ onMounted(() => {
 .overview-card p { margin: 0 0 2px; color: var(--md-muted, #71647e); font-size: 12px; }
 .overview-card strong { display: block; font-size: 28px; line-height: 1.2; }
 
+.statistics-panel {
+  margin: 0 0 34px;
+  padding: clamp(20px, 3vw, 28px);
+  border: 1px solid var(--md-border, #e7ddef);
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffdfd 0%, #fbf7fe 100%);
+  box-shadow: 0 7px 24px #5a378409;
+}
+.statistics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+.statistics-heading h2 {
+  margin: 5px 0 4px;
+  font-size: clamp(19px, 2.4vw, 24px);
+  letter-spacing: -0.5px;
+}
+.statistics-heading p {
+  margin: 0;
+  color: var(--md-muted, #71647e);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.statistics-period-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+.statistics-period-field label { color: var(--md-muted, #71647e); font-size: 13px; }
+.statistics-period-field select {
+  min-width: 126px;
+  padding: 10px 12px;
+  border: 1px solid #e2d4eb;
+  border-radius: 13px;
+  background: #fff;
+  color: var(--md-dark, #30223f);
+  font: inherit;
+  font-size: 13px;
+}
+.statistics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+}
+.statistics-card {
+  min-width: 0;
+  padding: 19px;
+  border: 1px solid #eadcf2;
+  border-radius: 19px;
+  background: #fff;
+}
+.statistics-card-heading { display: flex; align-items: center; gap: 11px; min-height: 43px; }
+.statistics-icon {
+  display: grid;
+  flex: 0 0 40px;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: #f2e7fa;
+  color: #8857bd;
+}
+.statistics-card-heading > div { display: grid; gap: 3px; min-width: 0; }
+.statistics-card-heading strong { color: var(--md-dark, #30223f); font-size: 13px; font-weight: 750; }
+.statistics-card-heading > div > span { color: var(--md-muted, #71647e); font-size: 11px; line-height: 1.35; }
+.statistics-main-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 20px 0 16px; }
+.statistics-main-value > strong {
+  color: var(--md-dark, #30223f);
+  font-size: clamp(25px, 2.8vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.statistics-main-value > span { color: #806b90; font-size: 11px; }
+.statistics-ranges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 13px; border-top: 1px solid #f0e8f4; }
+.statistics-ranges > div, .statistics-single-range { display: grid; gap: 5px; min-width: 0; }
+.statistics-ranges span, .statistics-single-range > span { color: var(--md-muted, #71647e); font-size: 10px; line-height: 1.35; }
+.statistics-ranges strong, .statistics-single-range strong { color: #7950a6; font-size: 14px; font-weight: 750; overflow-wrap: anywhere; }
+.statistics-single-range { padding-top: 13px; border-top: 1px solid #f0e8f4; }
+.statistics-count-value { margin-bottom: 11px; }
+.statistics-count-note { margin: 0; color: var(--md-muted, #71647e); font-size: 11px; line-height: 1.5; }
+.statistics-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 112px;
+  padding: 20px;
+  border: 1px dashed #e6d8ee;
+  border-radius: 17px;
+  background: #fff9;
+  color: var(--md-muted, #71647e);
+  font-size: 13px;
+  text-align: center;
+}
+.statistics-spinner { width: 25px; height: 25px; border-width: 3px; }
+.statistics-error { flex-direction: column; color: #a53d63; }
+.statistics-error p { margin: 0; }
+.statistics-empty { justify-content: flex-start; text-align: left; }
+.statistics-empty-icon {
+  display: grid;
+  flex: 0 0 43px;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 14px;
+  background: #f2e7fa;
+  color: #8857bd;
+}
+.statistics-empty strong { color: var(--md-dark, #30223f); font-size: 13px; }
+.statistics-empty p { margin: 4px 0 0; color: var(--md-muted, #71647e); font-size: 12px; }
 .history-toolbar {
   display: flex;
   justify-content: space-between;
@@ -628,9 +900,17 @@ onMounted(() => {
 @media (max-width: 1050px) {
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview-card:last-child { grid-column: 1 / -1; }
+  .statistics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .statistics-count-card { grid-column: 1 / -1; }
 }
 @media (max-width: 720px) {
   .vitals-hero { padding: 26px 22px; min-height: auto; }
+  .statistics-heading { align-items: stretch; flex-direction: column; }
+  .statistics-period-field { justify-content: space-between; }
+  .statistics-period-field select { flex: 1; }
+  .statistics-grid { grid-template-columns: 1fr; }
+  .statistics-count-card { grid-column: auto; }
+  .statistics-card { padding: 17px; }
   .hero-visual { display: none; }
   .vitals-hero h1 { letter-spacing: -0.9px; }
   .overview { grid-template-columns: 1fr; gap: 10px; margin-bottom: 28px; }
