@@ -10,6 +10,7 @@ import type {
   AttackSymptomRequest,
   AttackTriggerRequest,
   AttackMedicationRequest,
+  MedicationEffectiveness,
 } from '@/types/migraineAttack'
 
 const props = defineProps<{
@@ -40,6 +41,13 @@ const medicationsError = ref('')
 const newMedicationName = ref('')
 const creatingMedication = ref(false)
 const createMedicationError = ref('')
+
+const effectivenessOptions: { value: MedicationEffectiveness; label: string }[] = [
+  { value: 'NotAssessed', label: 'Не оценено' },
+  { value: 'Helped', label: 'Помог' },
+  { value: 'PartiallyHelped', label: 'Помог частично' },
+  { value: 'DidNotHelp', label: 'Не помог' },
+]
 
 async function loadSymptoms() {
   symptomsLoading.value = true
@@ -202,6 +210,7 @@ function addMedication() {
       medicationId: medication.id,
       dosage: null,
       takenAt: null,
+      effectiveness: 'NotAssessed',
     },
   ])
 }
@@ -233,6 +242,12 @@ function changeMedication(index: number, event: Event) {
     medicationId,
     id: null,
     effectiveness: 'NotAssessed',
+  })
+}
+
+function changeMedicationEffectiveness(index: number, event: Event) {
+  updateMedication(index, {
+    effectiveness: readValue(event) as MedicationEffectiveness,
   })
 }
 function updateMedicationDate(index: number, event: Event) {
@@ -278,6 +293,7 @@ async function saveNewMedication() {
         medicationId: medication.id,
         dosage: null,
         takenAt: null,
+        effectiveness: 'NotAssessed',
       },
     ])
   } catch (error) {
@@ -474,6 +490,20 @@ onMounted(() => {
             />
           </div>
         </div>
+
+        <div class="form-field effectiveness-field">
+          <label :for="`effectiveness-${index}`">Эффективность препарата</label>
+          <select
+            :id="`effectiveness-${index}`"
+            :value="medication.effectiveness ?? 'NotAssessed'"
+            :disabled="disabled"
+            @change="changeMedicationEffectiveness(index, $event)"
+          >
+            <option v-for="option in effectivenessOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </div>
       </div>
 
       <button
@@ -652,6 +682,10 @@ select:disabled {
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+.effectiveness-field {
+  margin-top: 16px;
 }
 
 .secondary-button,
