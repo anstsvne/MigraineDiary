@@ -5,7 +5,11 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { getMigraineAttackById, deleteMigraineAttack } from '@/api/migraineAttacks'
 
-import type { MigraineAttack, PainLocation } from '@/types/migraineAttack'
+import type {
+  MigraineAttack,
+  PainLocation,
+  MedicationEffectiveness,
+} from '@/types/migraineAttack'
 import type { BodyPosition } from '@/types/vitalMeasurement'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 import PainLocationIcon from '@/components/diary/PainLocationIcon.vue'
@@ -38,6 +42,16 @@ function bodyPositionLabel(position: BodyPosition | null): string {
   if (position === 'Standing') return 'стоя'
   if (position === 'Lying') return 'лёжа'
   return 'положение тела не указано'
+}
+
+function medicationEffectivenessLabel(value: MedicationEffectiveness): string {
+  const labels: Record<MedicationEffectiveness, string> = {
+    NotAssessed: 'Не оценено',
+    Helped: 'Помог',
+    PartiallyHelped: 'Помог частично',
+    DidNotHelp: 'Не помог',
+  }
+  return labels[value]
 }
 
 function getIntensityLabel(intensity: number): string {
@@ -506,6 +520,7 @@ watch(
                   <strong>{{ item.name }}</strong>
                   <p v-if="item.dosage">Дозировка: {{ item.dosage }}</p>
                   <p v-if="item.takenAt">Принят: {{ formatDateTime(item.takenAt) }}</p>
+                  <p>Эффективность: {{ medicationEffectivenessLabel(item.effectiveness) }}</p>
                 </div>
               </div>
             </div>
