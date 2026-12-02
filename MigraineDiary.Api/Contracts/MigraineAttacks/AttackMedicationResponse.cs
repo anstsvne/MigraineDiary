@@ -12,6 +12,8 @@ public sealed class AttackMedicationResponse
 
     public string? Dosage { get; init; }
 
+    public DateOnly? TakenDate { get; init; }
+
     public DateTimeOffset? TakenAt { get; init; }
 
     public MedicationEffectiveness Effectiveness { get; init; }

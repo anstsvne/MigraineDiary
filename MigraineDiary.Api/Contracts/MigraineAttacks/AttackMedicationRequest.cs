@@ -11,6 +11,10 @@ public sealed class AttackMedicationRequest
     [MaxLength(100)]
     public string? Dosage { get; init; }
 
+    // Calendar date of the intake. In a one-day attack it can be inferred.
+    public DateOnly? TakenDate { get; init; }
+
+    // Exact time is optional.
     public DateTimeOffset? TakenAt { get; init; }
 
     // Existing intake identifier; omitted for new intakes.

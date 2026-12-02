@@ -146,10 +146,10 @@ public sealed class DataExportApiTests
             intensity = 5, painLocation = "LeftSide",
             medications = new[]
             {
-                new { medicationId = medication, dosage = "dose1", takenAt = "2026-11-12T23:01:00Z", effectiveness = "Helped" },
-                new { medicationId = medication, dosage = "dose2", takenAt = "2026-11-12T23:02:00Z", effectiveness = "PartiallyHelped" },
-                new { medicationId = medication, dosage = "dose3", takenAt = "2026-11-12T23:03:00Z", effectiveness = "DidNotHelp" },
-                new { medicationId = medication, dosage = "dose4", takenAt = "2026-11-12T23:04:00Z", effectiveness = "NotAssessed" }
+                new { medicationId = medication, dosage = "dose1", takenDate = "2026-11-12", takenAt = "2026-11-12T23:01:00Z", effectiveness = "Helped" },
+                new { medicationId = medication, dosage = "dose2", takenDate = "2026-11-12", takenAt = "2026-11-12T23:02:00Z", effectiveness = "PartiallyHelped" },
+                new { medicationId = medication, dosage = "dose3", takenDate = "2026-11-12", takenAt = "2026-11-12T23:03:00Z", effectiveness = "DidNotHelp" },
+                new { medicationId = medication, dosage = "dose4", takenDate = "2026-11-12", takenAt = "2026-11-12T23:04:00Z", effectiveness = "NotAssessed" }
             }
         });
         var linked = await PostVitalAsync(token, "linked", "2026-11-12T23:10:00Z", attack, "Sitting");
@@ -158,12 +158,32 @@ public sealed class DataExportApiTests
         var row = FindRow(csv.Attacks, attack);
         Assert.Contains("\"120\";\"5\"", row);
         Assert.EndsWith(";\"2\"", row);
-        Assert.Contains("Export medicine [dose1, 2026-11-12T23:01:00.0000000+00:00, Effectiveness=Helped]", row);
+        Assert.Contains("Export medicine [dose1, 2026-11-12T23:01:00.0000000+00:00, TakenDate=2026-11-12, Effectiveness=Helped]", row);
         Assert.Contains("Effectiveness=PartiallyHelped]", row);
         Assert.Contains("Effectiveness=DidNotHelp]", row);
         Assert.Contains("Effectiveness=NotAssessed]", row);
         Assert.EndsWith($";\"{attack}\";\"Sitting\"", FindRow(csv.Vitals, linked));
         Assert.EndsWith(";\"\";\"\"", FindRow(csv.Vitals, unlinked));
+    }
+
+    [Fact]
+    public async Task Export_DateOnlyMedicationIntake_ShouldPreserveTakenDate()
+    {
+        var token = await CreateUserAndLoginAsync();
+        var medication = await PostForIdAsync(token, "/api/medications", new { name = "Export date-only medicine" });
+        var attack = await PostForIdAsync(token, "/api/migraine-attacks", new
+        {
+            startDate = "2026-11-12", endDate = "2026-11-13",
+            intensity = 5, painLocation = "LeftSide",
+            medications = new[]
+            {
+                new { medicationId = medication, takenDate = "2026-11-13", effectiveness = "Helped" }
+            }
+        });
+
+        var csv = await ReadExportAsync(token);
+        var row = FindRow(csv.Attacks, attack);
+        Assert.Contains("Export date-only medicine [TakenDate=2026-11-13, Effectiveness=Helped]", row);
     }
 
     [Fact]

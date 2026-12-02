@@ -431,6 +431,220 @@ public sealed class MedicationEffectivenessApiTests
             statistics.GetProperty("unknownDurationAttackCount").GetInt32());
     }
 
+    [Fact]
+    public async Task SingleDayIntake_WithoutDate_ShouldInferAttackDate()
+    {
+        var token = await LoginNewUserAsync();
+        var medication = await CreateMedicationAsync(token);
+        var intake = Intake(medication, "Helped");
+        intake.Remove("takenDate");
+        intake["takenAt"] = null;
+
+        var attack = await CreateAttackAsync(token, intake);
+        var saved = Assert.Single(Intakes(attack));
+        Assert.Equal("2026-11-12", saved.GetProperty("takenDate").GetString());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("takenAt").ValueKind);
+    }
+
+    [Fact]
+    public async Task MultiDayIntake_WithoutDate_ShouldReturnBadRequest()
+    {
+        var token = await LoginNewUserAsync();
+        var medication = await CreateMedicationAsync(token);
+        var intake = Intake(medication, "Helped");
+        intake.Remove("takenDate");
+        intake["takenAt"] = null;
+        using var response = await SendAsync(HttpMethod.Post, Attacks, token, new
+        {
+            startDate = "2026-11-30", endDate = "2026-12-01",
+            intensity = 5, painLocation = "LeftSide", medications = new[] { intake }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task IntakeDate_OutsideAttack_ShouldReturnBadRequest()
+    {
+        var token = await LoginNewUserAsync();
+        var medication = await CreateMedicationAsync(token);
+        var intake = Intake(medication, "Helped");
+        intake["takenDate"] = "2026-11-13";
+        intake["takenAt"] = null;
+        using var response = await SendAsync(HttpMethod.Post, Attacks, token, AttackBody(intake));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task IntakeDate_ConflictingWithExactTime_ShouldReturnBadRequest()
+    {
+        var token = await LoginNewUserAsync();
+        var medication = await CreateMedicationAsync(token);
+        var intake = Intake(medication, "Helped");
+        intake["takenDate"] = "2026-11-12";
+        intake["takenAt"] = "2026-11-13T00:30:00Z";
+
+        using var response = await SendAsync(
+            HttpMethod.Post, Attacks, token, AttackBody(intake));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task IntakeDate_WithTimeAndOriginalTimezone_ShouldPreserveCalendarDay()
+    {
+        var token = await LoginNewUserAsync();
+        var medication = await CreateMedicationAsync(token);
+        var intake = Intake(medication, "Helped");
+        intake["takenAt"] = "2026-11-12T00:30:00+07:00";
+
+        var attack = await CreateAttackAsync(token, intake);
+        var saved = Assert.Single(Intakes(attack));
+        Assert.Equal("2026-11-12", saved.GetProperty("takenDate").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-11-11T17:30:00Z"),
+            saved.GetProperty("takenAt").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task MultiDayAttack_SeveralIntakes_AreCountedInTheirOwnMonths()
+    {
+        var token = await LoginNewUserAsync();
+        var medicationA = await CreateMedicationAsync(token);
+        var medicationB = await CreateMedicationAsync(token);
+        var nov = Intake(medicationA, "Helped");
+        nov["takenDate"] = "2026-11-30";
+        nov["takenAt"] = null;
+        var decSameMedication = Intake(medicationA, "DidNotHelp");
+        decSameMedication["takenDate"] = "2026-12-01";
+        decSameMedication["takenAt"] = null;
+        var decRepeatedMedication = Intake(medicationA, "DidNotHelp");
+        decRepeatedMedication["takenDate"] = "2026-12-01";
+        decRepeatedMedication["takenAt"] = null;
+        var decOtherMedication = Intake(medicationB, "PartiallyHelped");
+        decOtherMedication["takenDate"] = "2026-12-01";
+        decOtherMedication["takenAt"] = null;
+
+        var attack = await CreateAttackWithBodyAsync(token, new
+        {
+            startDate = "2026-11-30", endDate = "2026-12-01",
+            intensity = 5, painLocation = "LeftSide",
+            medications = new[] { nov, decSameMedication, decRepeatedMedication, decOtherMedication }
+        });
+        var intakes = Intakes(attack);
+        Assert.Equal(4, intakes.Length);
+        Assert.Equal(4, intakes.Select(Id).Distinct().Count());
+        Assert.All(intakes, x => Assert.Equal(JsonValueKind.Null, x.GetProperty("takenAt").ValueKind));
+
+        using var novResponse = await SendAsync(HttpMethod.Get,
+            $"{Attacks}/statistics?fromDate=2026-11-01&toDate=2026-11-30", token);
+        var novStats = await ReadAsync(novResponse, HttpStatusCode.OK);
+        var novRows = novStats.GetProperty("medicationEffectiveness").EnumerateArray().ToArray();
+        Assert.Single(novRows);
+        AssertEffectivenessCount(novRows, medicationA, "Helped", 1);
+
+        using var decResponse = await SendAsync(HttpMethod.Get,
+            $"{Attacks}/statistics?fromDate=2026-12-01&toDate=2026-12-31", token);
+        var decStats = await ReadAsync(decResponse, HttpStatusCode.OK);
+        var decRows = decStats.GetProperty("medicationEffectiveness").EnumerateArray().ToArray();
+        Assert.Equal(2, decRows.Length);
+        AssertEffectivenessCount(decRows, medicationA, "DidNotHelp", 2);
+        AssertEffectivenessCount(decRows, medicationB, "PartiallyHelped", 1);
+    }
+
+
+    [Fact]
+    public async Task DeleteAttack_ShouldCascadeDeleteItsMedicationIntakesOnly()
+    {
+        var token = await LoginNewUserAsync();
+        var medicationId = await CreateMedicationAsync(token);
+
+        // Создаём два приступа с одним и тем же препаратом.
+        var firstAttack = await CreateAttackForDateAsync(
+            token,
+            new DateOnly(2026, 11, 12),
+            Intake(medicationId, "Helped"));
+
+        var secondAttack = await CreateAttackForDateAsync(
+            token,
+            new DateOnly(2026, 11, 13),
+            Intake(medicationId, "DidNotHelp"));
+
+        var firstAttackId = Id(firstAttack);
+        var secondAttackId = Id(secondAttack);
+
+        var firstIntakeId = Id(Assert.Single(Intakes(firstAttack)));
+        var secondIntakeId = Id(Assert.Single(Intakes(secondAttack)));
+
+        Assert.NotEqual(firstIntakeId, secondIntakeId);
+
+        // Удаляем первый приступ.
+        using var deleteAttackResponse = await SendAsync(
+            HttpMethod.Delete,
+            $"{Attacks}/{firstAttackId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            deleteAttackResponse.StatusCode);
+
+        // Проверяем, что приступ действительно удалён.
+        using var deletedAttackResponse = await SendAsync(
+            HttpMethod.Get,
+            $"{Attacks}/{firstAttackId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            deletedAttackResponse.StatusCode);
+
+        // Проверяем, что второй приступ и его приём сохранились.
+        var remainingAttack = await GetAttackAsync(token, secondAttackId);
+        var remainingIntake = Assert.Single(Intakes(remainingAttack));
+
+        Assert.Equal(secondIntakeId, Id(remainingIntake));
+        Assert.Equal("DidNotHelp", Effectiveness(remainingIntake));
+
+        // Проверяем, что препарат остался в справочнике.
+        using var medicationResponse = await SendAsync(
+            HttpMethod.Get,
+            $"/api/medications/{medicationId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            medicationResponse.StatusCode);
+
+        // Удаляем второй приступ.
+        using var secondDeleteResponse = await SendAsync(
+            HttpMethod.Delete,
+            $"{Attacks}/{secondAttackId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            secondDeleteResponse.StatusCode);
+
+        // Теперь препарат больше не используется.
+        // Его можно удалить из справочника.
+        using var deleteMedicationResponse = await SendAsync(
+            HttpMethod.Delete,
+            $"/api/medications/{medicationId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            deleteMedicationResponse.StatusCode);
+
+        // Проверяем окончательное удаление препарата.
+        using var deletedMedicationResponse = await SendAsync(
+            HttpMethod.Get,
+            $"/api/medications/{medicationId}",
+            token);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            deletedMedicationResponse.StatusCode);
+    }
+
+
     private static void AssertEffectivenessCount(
         JsonElement[] rows,
         Guid medicationId,
@@ -452,6 +666,13 @@ public sealed class MedicationEffectivenessApiTests
         DateOnly date,
         params object[] intakes)
     {
+        // Align the test intake dates with this deliberately chosen attack date.
+        foreach (var intake in intakes.OfType<Dictionary<string, object?>>())
+        {
+            intake["takenDate"] = date.ToString("yyyy-MM-dd");
+            intake["takenAt"] = null;
+        }
+
         var body = new
         {
             startDate = date.ToString("yyyy-MM-dd"),
@@ -505,6 +726,7 @@ public sealed class MedicationEffectivenessApiTests
         {
             ["medicationId"] = medication,
             ["dosage"] = dosage,
+            ["takenDate"] = "2026-11-12",
             ["takenAt"] = "2026-11-12T10:00:00Z"
         };
         if (rating is not null) result["effectiveness"] = rating;

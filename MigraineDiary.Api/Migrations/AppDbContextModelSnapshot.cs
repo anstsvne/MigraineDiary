@@ -48,6 +48,9 @@ namespace MigraineDiary.Api.Migrations
                     b.Property<DateTimeOffset?>("TakenAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly?>("TakenDate")
+                        .HasColumnType("date");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MedicationId");
