@@ -15,6 +15,7 @@ import MigraineAttackCreateView from '@/views/MigraineAttackCreateView.vue'
 import MigraineAttackDetailsView from '@/views/MigraineAttackDetailsView.vue'
 
 import VitalMeasurementsView from '@/views/VitalMeasurementsView.vue'
+import MedicationsView from '@/views/MedicationsView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -52,6 +53,11 @@ const router = createRouter({
           path: '/profile',
           name: 'profile',
           component: ProfileView,
+        },
+        {
+          path: '/medications',
+          name: 'medications',
+          component: MedicationsView,
         },
         {
           path: '/migraine-attacks',

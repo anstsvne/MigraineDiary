@@ -94,21 +94,6 @@
 .md-nav a.md-active {
   font-weight: 700;
 }
-.md-upcoming {
-  display: grid;
-  gap: 12px;
-  color: #8a8092;
-  font-size: 13px;
-  padding: 0 13px;
-}
-.md-upcoming span {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.md-upcoming small {
-  font-size: 11px;
-}
 .md-logout {
   margin-top: auto;
   display: flex;
@@ -211,5 +196,20 @@
   .md-bottom-nav a.md-active {
     color: var(--md-primary);
     font-weight: 700;
+  }
+}
+
+/* Keep the seventh navigation item accessible on narrow screens. */
+.md-sidebar {
+  overflow-y: auto;
+}
+@media (max-width: 560px) {
+  .md-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .md-content {
+    padding-bottom: calc(164px + env(safe-area-inset-bottom, 0px));
   }
 }

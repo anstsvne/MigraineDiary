@@ -14,12 +14,14 @@ const links = [
   { label: 'История', icon: 'history', to: '/migraine-attacks', view: 'history' },
   { label: 'Статистика', icon: 'chart', to: '/dashboard?view=statistics', view: 'statistics' },
   { label: 'Давление и пульс', mobileLabel: 'Давление', icon: 'pulse', to: '/vital-measurements', view: 'vitals' },
+  { label: 'Препараты', icon: 'pill', to: '/medications', view: 'medications' },
   { label: 'Профиль', icon: 'user', to: '/profile', view: 'profile' },
 ]
 
 function isActive(view: string): boolean {
   if (view === 'history') return route.path.startsWith('/migraine-attacks')
   if (view === 'vitals') return route.path.startsWith('/vital-measurements')
+  if (view === 'medications') return route.path === '/medications'
   if (view === 'profile') return route.path === '/profile'
   return route.path === '/dashboard' && (route.query.view ?? 'today') === view
 }
@@ -51,10 +53,6 @@ async function logout() {
         </RouterLink>
       </nav>
 
-      <div class="md-upcoming">
-        <span><DiaryIcon name="pill" /> Препараты</span>
-        <small>Раздел препаратов пока недоступен</small>
-      </div>
 
       <button class="md-logout" type="button" @click="logout">
         <DiaryIcon name="logout" /> Выйти
