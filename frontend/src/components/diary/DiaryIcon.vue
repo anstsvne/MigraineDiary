@@ -17,6 +17,7 @@ defineProps<{ name: string; size?: number }>()
     <template v-else-if="name === 'close'"><path d="m6 6 12 12M18 6 6 18"/></template>
     <template v-else-if="name === 'logout'"><path d="M10 3H4v18h6m5-15 6 6-6 6m-6-6h12"/></template>
     <template v-else-if="name === 'pulse'"><path d="M3 12h4l3-7 4 14 3-7h4"/></template>
+    <template v-else-if="name === 'download'"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></template>
     <template v-else-if="name === 'pill'"><path d="M8 20a5 5 0 0 1-4-8l8-8a5 5 0 0 1 8 8l-8 8a5 5 0 0 1-4 0Zm0-12 8 8"/></template>
   </svg>
 </template>
