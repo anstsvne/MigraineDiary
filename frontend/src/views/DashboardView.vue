@@ -3,29 +3,26 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useRoute } from 'vue-router'
 import MigraineStatisticsView from '@/views/MigraineStatisticsView.vue'
+import VitalStatisticsView from '@/views/VitalStatisticsView.vue'
 import {
   getMigraineAttackCalendar,
-  getMigraineAttackStatistics,
   getMigraineAttacks,
 } from '@/api/migraineAttacks'
 import { getVitalMeasurements } from '@/api/vitalMeasurements'
 
 import type {
-  MedicationEffectiveness,
   MigraineAttack,
   MigraineAttackCalendarDay,
-  MigraineAttackStatistics,
   PainLocation,
 } from '@/types/migraineAttack'
 import type { BodyPosition, VitalMeasurement } from '@/types/vitalMeasurement'
 
 import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
 
-import { getSymptomLabel } from '@/utils/referenceLabels'
-
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 
 const route = useRoute()
+const statisticsSection = ref<'migraine' | 'vitals'>('migraine')
 
 const view = computed(() =>
   route.query.view === 'calendar'
@@ -114,7 +111,6 @@ const measurementsError = ref('')
 let generation = 0
 let calendarGeneration = 0
 let measurementsGeneration = 0
-let medicationStatisticsGeneration = 0
 
 async function loadAttacks(fromDate: string, toDate: string): Promise<void> {
   const request = ++generation
@@ -236,14 +232,12 @@ function reloadCurrentAttacks(): void {
     return
   }
 
-  void loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1))
 }
 
 onBeforeUnmount(() => {
   generation++
   calendarGeneration++
   measurementsGeneration++
-  medicationStatisticsGeneration++
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
 })
 
@@ -331,18 +325,7 @@ const weekAttacks = computed(() =>
   attacks.value.filter((a) => intersects(a, weekStart.value, addDays(weekStart.value, 6))),
 )
 
-const monthAttacks = computed(() =>
-  attacks.value.filter((a) => intersects(a, month.value, addDays(shiftMonth(month.value, 1), -1))),
-)
-
 const chosenAttacks = computed(() => dayAttacks(selected.value))
-
-const monthDays = computed(
-  () =>
-    cells(month.value)
-      .filter((d): d is string => d !== null)
-      .filter((d) => dayAttacks(d).length > 0).length,
-)
 
 function duration(min: number) {
   const rounded = Math.round(min)
@@ -414,132 +397,6 @@ function averageDuration(items: MigraineAttack[]) {
 const todayCount = computed(() => dayAttacks(today.value).length)
 const todaySeverity = computed(() => dayLevel(today.value))
 
-const monthAverage = computed(() =>
-  monthAttacks.value.length
-    ? (
-        monthAttacks.value.reduce((sum, a) => sum + a.intensity, 0) / monthAttacks.value.length
-      ).toFixed(1)
-    : '—',
-)
-
-const monthDuration = computed(() => averageDuration(monthAttacks.value))
-
-const symptomCounts = computed(() => {
-  const map = new Map<string, number>()
-  for (const a of monthAttacks.value)
-    for (const s of a.symptoms) map.set(s.name, (map.get(s.name) ?? 0) + 1)
-  return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
-})
-
-type MedicationEffectivenessSummary = {
-  medicationId: string
-  medicationName: string
-  counts: Record<MedicationEffectiveness, number>
-  total: number
-}
-
-const effectivenessStatuses: {
-  value: MedicationEffectiveness
-  label: string
-  shortLabel: string
-  tone: string
-}[] = [
-  { value: 'Helped', label: 'Помог', shortLabel: 'Помог', tone: 'helped' },
-  { value: 'PartiallyHelped', label: 'Помог частично', shortLabel: 'Частично', tone: 'partial' },
-  { value: 'DidNotHelp', label: 'Не помог', shortLabel: 'Не помог', tone: 'no-help' },
-  { value: 'NotAssessed', label: 'Не оценено', shortLabel: 'Не оценено', tone: 'not-assessed' },
-]
-
-const medicationStatistics = ref<MigraineAttackStatistics | null>(null)
-const medicationStatisticsLoading = ref(false)
-const medicationStatisticsError = ref('')
-
-const effectivenessTotals = computed<Record<MedicationEffectiveness, number>>(() => {
-  const counts: Record<MedicationEffectiveness, number> = {
-    NotAssessed: 0,
-    Helped: 0,
-    PartiallyHelped: 0,
-    DidNotHelp: 0,
-  }
-  for (const item of medicationStatistics.value?.medicationEffectiveness ?? []) {
-    counts[item.effectiveness] += item.count
-  }
-  return counts
-})
-
-const assessedMedicationIntakes = computed(
-  () =>
-    effectivenessTotals.value.Helped +
-    effectivenessTotals.value.PartiallyHelped +
-    effectivenessTotals.value.DidNotHelp,
-)
-
-const positiveEffectRate = computed(() => {
-  const assessed = assessedMedicationIntakes.value
-  if (assessed === 0) return null
-  return Math.round(
-    ((effectivenessTotals.value.Helped + effectivenessTotals.value.PartiallyHelped) / assessed) *
-      100,
-  )
-})
-
-const medicationEffectivenessByMedication = computed<MedicationEffectivenessSummary[]>(() => {
-  const groups = new Map<string, MedicationEffectivenessSummary>()
-  for (const item of medicationStatistics.value?.medicationEffectiveness ?? []) {
-    let group = groups.get(item.medicationId)
-    if (!group) {
-      group = {
-        medicationId: item.medicationId,
-        medicationName: item.medicationName,
-        counts: { NotAssessed: 0, Helped: 0, PartiallyHelped: 0, DidNotHelp: 0 },
-        total: 0,
-      }
-      groups.set(item.medicationId, group)
-    }
-    group.counts[item.effectiveness] += item.count
-    group.total += item.count
-  }
-  return [...groups.values()].sort(
-    (a, b) => b.total - a.total || a.medicationName.localeCompare(b.medicationName, 'ru'),
-  )
-})
-
-function intakeLabel(count: number) {
-  const lastTwoDigits = count % 100
-  if (lastTwoDigits >= 11 && lastTwoDigits <= 14) return `${count} приёмов`
-  switch (count % 10) {
-    case 1:
-      return `${count} приём`
-    case 2:
-    case 3:
-    case 4:
-      return `${count} приёма`
-    default:
-      return `${count} приёмов`
-  }
-}
-
-async function loadMedicationStatistics() {
-  const request = ++medicationStatisticsGeneration
-  const fromDate = month.value
-  const toDate = addDays(shiftMonth(month.value, 1), -1)
-  medicationStatisticsLoading.value = true
-  medicationStatisticsError.value = ''
-
-  try {
-    const result = await getMigraineAttackStatistics({ fromDate, toDate })
-    if (request !== medicationStatisticsGeneration) return
-    medicationStatistics.value = result
-  } catch (e) {
-    if (request === medicationStatisticsGeneration) {
-      medicationStatisticsError.value =
-        e instanceof Error ? e.message : 'Не удалось загрузить эффективность препаратов.'
-    }
-  } finally {
-    if (request === medicationStatisticsGeneration) medicationStatisticsLoading.value = false
-  }
-}
-
 const quickDialog = ref<InstanceType<typeof MigraineAttackDialog> | null>(null)
 const notice = ref('')
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null
@@ -584,9 +441,6 @@ watch(
       return
     }
 
-    if (currentView === 'statistics') return
-
-    void loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1))
   },
   { immediate: true },
 )
@@ -618,7 +472,7 @@ watch(view, () => quickDialog.value?.close())
               ? 'Отслеживайте своё самочувствие'
               : view === 'calendar'
                 ? 'История наблюдений по дням'
-                : 'Анализ приступов за выбранный период'
+                : 'Анализ приступов, давления и пульса'
           }}
         </p>
       </div>
@@ -742,7 +596,18 @@ watch(view, () => quickDialog.value?.close())
       </div>
     </div>
 
-    <MigraineStatisticsView v-else-if="view === 'statistics'" />
+    <div v-else-if="view === 'statistics'" class="statistics-layout">
+      <nav class="statistics-tabs" aria-label="Раздел статистики">
+        <button type="button" :class="{ active: statisticsSection === 'migraine' }" :aria-pressed="statisticsSection === 'migraine'" @click="statisticsSection = 'migraine'">
+          <DiaryIcon name="brain" /> Приступы мигрени
+        </button>
+        <button type="button" :class="{ active: statisticsSection === 'vitals' }" :aria-pressed="statisticsSection === 'vitals'" @click="statisticsSection = 'vitals'">
+          <DiaryIcon name="pulse" /> Давление и пульс
+        </button>
+      </nav>
+      <MigraineStatisticsView v-if="statisticsSection === 'migraine'" />
+      <VitalStatisticsView v-else />
+    </div>
 
     <div v-else class="calendar-layout">
       <section v-if="view === 'calendar'" class="panel calendar-panel">
@@ -860,9 +725,6 @@ watch(view, () => quickDialog.value?.close())
           </RouterLink>
         </div>
       </section>
-
-
-
 
     </div>
 
@@ -1240,186 +1102,6 @@ watch(view, () => quickDialog.value?.close())
   width: 13px;
   height: 13px;
 }
-.statistics-panel {
-  grid-column: 1/-1;
-}
-.metrics.stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 24px 0;
-}
-.statistics-panel > h2 {
-  margin-top: 28px;
-}
-.symptom-stat {
-  margin: 15px 0;
-}
-.symptom-stat > div:first-child {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 14px;
-}
-.bar {
-  background: #efe7f4;
-  height: 8px;
-  border-radius: 8px;
-  overflow: hidden;
-  margin-top: 5px;
-}
-.bar i {
-  display: block;
-  height: 100%;
-  background: #9769c5;
-}
-.effectiveness-panel {
-  grid-column: 1 / -1;
-}
-.effectiveness-heading {
-  margin-bottom: 18px;
-}
-.effectiveness-heading h2 {
-  margin-bottom: 5px;
-}
-.effectiveness-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin: 20px 0;
-}
-.effectiveness-stat {
-  display: grid;
-  align-content: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 15px;
-  border: 1px solid var(--md-border);
-  border-radius: 16px;
-  background: var(--md-card);
-}
-.effectiveness-stat strong {
-  font-size: 25px;
-  line-height: 1.15;
-}
-.effectiveness-stat span {
-  color: var(--md-muted);
-  font-size: 12px;
-}
-.effectiveness-stat.is-helped strong {
-  color: #418b68;
-}
-.effectiveness-stat.is-partial strong {
-  color: #a67b2f;
-}
-.effectiveness-stat.is-no-help strong {
-  color: #b85b65;
-}
-.effectiveness-stat.is-not-assessed strong {
-  color: var(--md-muted);
-}
-.effectiveness-rate {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  margin: 4px 0 24px;
-  padding: 15px 17px;
-  border-radius: 15px;
-  background: var(--md-soft);
-}
-.effectiveness-rate > div {
-  display: grid;
-  gap: 4px;
-}
-.effectiveness-rate > div strong {
-  color: var(--md-dark);
-  font-size: 14px;
-}
-.effectiveness-rate > div span {
-  color: var(--md-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.effectiveness-rate .effectiveness-rate-value {
-  flex-shrink: 0;
-  color: var(--md-primary);
-  font-size: 25px;
-}
-.medication-effectiveness-list {
-  display: grid;
-  gap: 22px;
-}
-.medication-effectiveness-item {
-  min-width: 0;
-}
-.medication-effectiveness-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 9px;
-}
-.medication-effectiveness-heading strong {
-  min-width: 0;
-  color: var(--md-dark);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.medication-effectiveness-heading span {
-  flex-shrink: 0;
-  color: var(--md-muted);
-  font-size: 12px;
-}
-.effectiveness-bar {
-  display: flex;
-  width: 100%;
-  height: 12px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--md-soft);
-}
-.effectiveness-segment {
-  display: block;
-  flex: 0 0 auto;
-  height: 100%;
-}
-.segment-helped,
-.count-helped i {
-  background: #55a981;
-}
-.segment-partial,
-.count-partial i {
-  background: #d9b66d;
-}
-.segment-no-help,
-.count-no-help i {
-  background: #d77c83;
-}
-.segment-not-assessed,
-.count-not-assessed i {
-  background: #b9b2c4;
-}
-.effectiveness-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 15px;
-  margin-top: 9px;
-}
-.effectiveness-counts span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--md-muted);
-  font-size: 11px;
-}
-.effectiveness-counts i {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-}
-.effectiveness-empty {
-  padding: 12px 0 4px;
-}
 
 .notice,
 .error {
@@ -1470,13 +1152,6 @@ watch(view, () => quickDialog.value?.close())
   }
   .ring {
     width: min(100%, 245px);
-  }
-  .metrics.stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 20px;
-  }
-  .metrics.stats > div:nth-child(2) {
-    border: 0;
   }
   .month-grid {
     gap: 5px;
@@ -1577,4 +1252,10 @@ watch(view, () => quickDialog.value?.close())
     transform: none;
   }
 }
+.statistics-layout { display: grid; gap: 18px; }
+.statistics-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.statistics-tabs button { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 14px 12px; border: 1px solid var(--md-border); border-radius: 15px; background: var(--md-card); color: var(--md-dark); font: inherit; font-weight: 650; cursor: pointer; }
+.statistics-tabs button:hover { border-color: var(--md-primary); }
+.statistics-tabs button.active { background: var(--md-primary); color: white; border-color: var(--md-primary); }
+@media (max-width: 480px) { .statistics-tabs button { font-size: 13px; padding: 12px 8px; } }
 </style>
