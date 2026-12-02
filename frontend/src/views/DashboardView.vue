@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useRoute } from 'vue-router'
 
-import { getMigraineAttackStatistics, getMigraineAttacks } from '@/api/migraineAttacks'
+import {
+  getMigraineAttackCalendar,
+  getMigraineAttackStatistics,
+  getMigraineAttacks,
+} from '@/api/migraineAttacks'
+import { getVitalMeasurements } from '@/api/vitalMeasurements'
 
 import type {
   MedicationEffectiveness,
   MigraineAttack,
+  MigraineAttackCalendarDay,
   MigraineAttackStatistics,
   PainLocation,
 } from '@/types/migraineAttack'
+import type { BodyPosition, VitalMeasurement } from '@/types/vitalMeasurement'
 
 import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
 
@@ -95,54 +102,149 @@ const selected = ref(today.value)
 const month = ref(monthStart(today.value))
 
 const attacks = ref<MigraineAttack[]>([])
+const calendarDays = ref<MigraineAttackCalendarDay[]>([])
+const monthMeasurements = ref<VitalMeasurement[]>([])
 
 const loading = ref(true)
-
 const error = ref('')
+const calendarLoading = ref(false)
+const calendarError = ref('')
+const measurementsLoading = ref(false)
+const measurementsError = ref('')
 
 let generation = 0
+let calendarGeneration = 0
+let measurementsGeneration = 0
 let medicationStatisticsGeneration = 0
 
-async function loadAttacks() {
+async function loadAttacks(fromDate: string, toDate: string): Promise<void> {
   const request = ++generation
-
   loading.value = true
   error.value = ''
+  attacks.value = []
 
   try {
-    // Загружаем всю историю: приступ может пересекать границу месяца,
-
-    // поэтому календарь учитывает диапазон StartDate–EndDate целиком.
-
     const result: MigraineAttack[] = []
-
     let page = 1
 
     while (true) {
-      const data = await getMigraineAttacks({ page, pageSize: 100 })
-
+      const data = await getMigraineAttacks({ fromDate, toDate, page, pageSize: 100 })
       if (request !== generation) return
 
       result.push(...data.items)
-
       if (page >= data.totalPages) break
-
       page++
     }
 
-    attacks.value = [...new Map(result.map((a) => [a.id, a])).values()]
+    if (request === generation) {
+      attacks.value = [...new Map(result.map((attack) => [attack.id, attack])).values()]
+    }
   } catch (e) {
-    if (request === generation)
-      error.value = e instanceof Error ? e.message : 'Не удалось загрузить дневник.'
+    if (request === generation) {
+      attacks.value = []
+      error.value = e instanceof Error ? e.message : 'Не удалось загрузить приступы.'
+    }
   } finally {
     if (request === generation) loading.value = false
   }
 }
 
-onMounted(loadAttacks)
+async function loadCalendar(): Promise<void> {
+  const request = ++calendarGeneration
+  const requestedMonth = month.value
+  const from = requestedMonth
+  const to = addDays(shiftMonth(requestedMonth, 1), -1)
+
+  calendarLoading.value = true
+  calendarError.value = ''
+  calendarDays.value = []
+
+  try {
+    const result = await getMigraineAttackCalendar(from, to)
+    if (request !== calendarGeneration) return
+    calendarDays.value = result.days
+  } catch (e) {
+    if (request !== calendarGeneration) return
+    calendarError.value =
+      e instanceof Error ? e.message : 'Не удалось загрузить отметки календаря.'
+  } finally {
+    if (request === calendarGeneration) calendarLoading.value = false
+  }
+}
+
+async function loadMonthMeasurements(): Promise<void> {
+  const request = ++measurementsGeneration
+  const requestedMonth = month.value
+
+  // Границы строятся в локальном часовом поясе браузера, затем передаются
+  // серверу как DateTimeOffset. Это сохраняет правильные календарные сутки.
+  const from = parseDay(requestedMonth)
+  const to = parseDay(shiftMonth(requestedMonth, 1))
+  const lastDay = addDays(shiftMonth(requestedMonth, 1), -1)
+
+  measurementsLoading.value = true
+  measurementsError.value = ''
+  monthMeasurements.value = []
+
+  try {
+    const result: VitalMeasurement[] = []
+    let page = 1
+
+    while (true) {
+      const data = await getVitalMeasurements({
+        from: from.toISOString(),
+        to: to.toISOString(),
+        page,
+        pageSize: 100,
+      })
+      if (request !== measurementsGeneration) return
+
+      result.push(...data.items)
+      if (page >= data.totalPages) break
+      page++
+    }
+
+    if (request === measurementsGeneration) {
+      // Верхняя граница API включительная. Убираем возможную запись ровно
+      // в полночь первого дня следующего месяца.
+      monthMeasurements.value = [
+        ...new Map(
+          result
+            .filter((measurement) => {
+              const day = dateKey(new Date(measurement.measuredAt))
+              return day >= requestedMonth && day <= lastDay
+            })
+            .map((measurement) => [measurement.id, measurement]),
+        ).values(),
+      ]
+    }
+  } catch (e) {
+    if (request !== measurementsGeneration) return
+    measurementsError.value =
+      e instanceof Error ? e.message : 'Не удалось загрузить измерения за месяц.'
+  } finally {
+    if (request === measurementsGeneration) measurementsLoading.value = false
+  }
+}
+
+function reloadCurrentAttacks(): void {
+  if (view.value === 'today') {
+    void loadAttacks(weekStart.value, addDays(weekStart.value, 6))
+    return
+  }
+
+  if (view.value === 'calendar') {
+    void loadAttacks(selected.value, selected.value)
+    return
+  }
+
+  void loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1))
+}
 
 onBeforeUnmount(() => {
   generation++
+  calendarGeneration++
+  measurementsGeneration++
   medicationStatisticsGeneration++
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
 })
@@ -165,6 +267,47 @@ function intersects(a: MigraineAttack, from: string, to: string) {
 
 function dayAttacks(day: string) {
   return attacks.value.filter((a) => intersects(a, day, day))
+}
+
+const calendarDaysByDate = computed(
+  () => new Map(calendarDays.value.map((calendarDay) => [calendarDay.date, calendarDay])),
+)
+
+function calendarAttackCount(day: string): number {
+  return calendarDaysByDate.value.get(day)?.attackCount ?? 0
+}
+
+function calendarDayLevel(day: string): string {
+  const max = calendarDaysByDate.value.get(day)?.maxIntensity ?? 0
+  return max >= 7 ? 'high' : max >= 4 ? 'medium' : max >= 1 ? 'low' : ''
+}
+
+const measurementCountsByDay = computed(() => {
+  const counts = new Map<string, number>()
+
+  for (const measurement of monthMeasurements.value) {
+    const day = dateKey(new Date(measurement.measuredAt))
+    counts.set(day, (counts.get(day) ?? 0) + 1)
+  }
+
+  return counts
+})
+
+function dayMeasurementCount(day: string): number {
+  return measurementCountsByDay.value.get(day) ?? 0
+}
+
+const chosenMeasurements = computed(() =>
+  monthMeasurements.value.filter(
+    (measurement) => dateKey(new Date(measurement.measuredAt)) === selected.value,
+  ),
+)
+
+function bodyPositionLabel(position: BodyPosition | null): string {
+  if (position === 'Sitting') return 'Сидя'
+  if (position === 'Standing') return 'Стоя'
+  if (position === 'Lying') return 'Лёжа'
+  return 'Положение не указано'
 }
 
 function dayLevel(day: string) {
@@ -236,8 +379,28 @@ function attackTimeLabel(a: MigraineAttack) {
   return 'Время не указано'
 }
 
+function calendarDayCountLabel(days: number): string {
+  const lastTwoDigits = days % 100
+  if (lastTwoDigits >= 11 && lastTwoDigits <= 14) return `${days} дней`
+
+  switch (days % 10) {
+    case 1:
+      return `${days} день`
+    case 2:
+    case 3:
+    case 4:
+      return `${days} дня`
+    default:
+      return `${days} дней`
+  }
+}
+
 function attackDurationLabel(a: MigraineAttack) {
-  return a.durationMinutes == null ? 'Длительность не рассчитана' : duration(a.durationMinutes)
+  const calendarDuration = `Календарная: ${calendarDayCountLabel(a.durationDays)}`
+
+  return a.durationMinutes == null
+    ? calendarDuration
+    : `Точная: ${duration(a.durationMinutes)} · ${calendarDuration}`
 }
 
 function averageDuration(items: MigraineAttack[]) {
@@ -390,10 +553,54 @@ function showNotice(message: string) {
 }
 async function openQuick() { await quickDialog.value?.open() }
 async function onCreated(day: string) {
+  const sameMonth = month.value === monthStart(day)
+  const sameSelectedDay = selected.value === day
+
   selectDay(day)
   showNotice('Приступ сохранён.')
-  await loadAttacks()
+
+  // Если месяц или дата изменились, watchers обновят соответствующие данные.
+  // При сохранении в уже выбранный день обновляем текущий экран явно.
+  if (view.value === 'calendar' && sameMonth && sameSelectedDay) {
+    await Promise.all([loadAttacks(day, day), loadCalendar(), loadMonthMeasurements()])
+  } else if (view.value === 'today' && sameMonth) {
+    await loadAttacks(weekStart.value, addDays(weekStart.value, 6))
+  } else if (view.value === 'statistics' && sameMonth) {
+    await Promise.all([
+      loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1)),
+      loadMedicationStatistics(),
+    ])
+  }
 }
+watch(
+  [view, month],
+  ([currentView]) => {
+    if (currentView === 'today') {
+      void loadAttacks(weekStart.value, addDays(weekStart.value, 6))
+      return
+    }
+
+    if (currentView === 'calendar') {
+      void loadCalendar()
+      void loadMonthMeasurements()
+      return
+    }
+
+    void loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1))
+  },
+  { immediate: true },
+)
+
+watch(
+  [view, selected],
+  ([currentView]) => {
+    if (currentView === 'calendar') {
+      void loadAttacks(selected.value, selected.value)
+    }
+  },
+  { immediate: true },
+)
+
 watch(
   [view, month],
   () => {
@@ -433,7 +640,7 @@ watch(view, () => quickDialog.value?.close())
     <p v-if="notice" class="notice" role="status" aria-live="polite">{{ notice }}</p>
 
     <div v-if="error" class="error" role="alert">
-      {{ error }} <button class="secondary" @click="loadAttacks">Повторить</button>
+      {{ error }} <button class="secondary" @click="reloadCurrentAttacks">Повторить</button>
     </div>
 
     <p v-if="loading" class="muted" role="status">Загрузка записей…</p>
@@ -560,6 +767,14 @@ watch(view, () => quickDialog.value?.close())
           </button>
         </div>
 
+        <p v-if="calendarLoading" class="muted small" role="status">
+          Загрузка отметок календаря…
+        </p>
+        <p v-else-if="calendarError" class="error" role="alert">
+          {{ calendarError }}
+          <button class="secondary" type="button" @click="loadCalendar">Повторить</button>
+        </p>
+
         <div class="month-grid">
           <span v-for="d in weekdays" :key="d" class="weekday">{{ d }}</span
           ><template v-for="(day, i) in cells(month)" :key="i"
@@ -567,17 +782,23 @@ watch(view, () => quickDialog.value?.close())
               v-if="day"
               class="calendar-day"
               :class="[
-                !loading && !error ? dayLevel(day) : '',
+                !calendarLoading && !calendarError ? calendarDayLevel(day) : '',
                 { 'selected-day': selected === day, 'today-day': today === day },
               ]"
-              :aria-label="`${dateLabel(day)}, записей: ${dayAttacks(day).length}`"
+              :aria-label="`${dateLabel(day)}, приступов: ${calendarAttackCount(day)}, измерений: ${dayMeasurementCount(day)}`"
               :aria-pressed="selected === day"
               @click="selectDay(day)"
             >
               <span>{{ Number(day.slice(-2)) }}</span
-              ><small v-if="dayAttacks(day).length > 1 && !loading && !error">{{
-                dayAttacks(day).length
-              }}</small></button
+              ><small v-if="calendarAttackCount(day) > 1 && !calendarLoading && !calendarError">{{
+                calendarAttackCount(day)
+              }}</small
+              ><small
+                v-if="dayMeasurementCount(day) > 0 && !measurementsLoading"
+                class="measurement-count"
+                :title="`Измерений давления и пульса: ${dayMeasurementCount(day)}`"
+                >{{ dayMeasurementCount(day) }}</small
+              ></button
             ><span v-else
           /></template>
         </div>
@@ -585,33 +806,74 @@ watch(view, () => quickDialog.value?.close())
         <div class="legend">
           <span><i class="dot low" />1–3</span><span><i class="dot medium" />4–6</span
           ><span><i class="dot high" />7–10</span><span>Максимальная боль за день</span>
+          <span><i class="measurement-dot" />Количество измерений</span>
         </div>
       </section>
 
       <section v-if="view === 'calendar'" class="panel day-panel">
         <h2>{{ dateLabel(selected) }}</h2>
-        <p v-if="!loading && !error && !chosenAttacks.length" class="muted">
-          Нет записей за выбранный день.
-        </p>
-        <RouterLink
-          v-for="a in chosenAttacks"
-          :key="a.id"
-          class="attack-row"
-          :to="{ name: 'migraine-attack-details', params: { id: a.id } }"
-        >
-          <DiaryIcon name="brain" />
-          <div>
-            <strong>{{ a.intensity }}/10 · {{ locationLabel(a) }}</strong>
-            <small
-              >{{ attackPeriod(a) }} · {{ attackTimeLabel(a) }} ·
-              {{ attackDurationLabel(a) }}</small
-            >
-          </div>
-          <DiaryIcon name="right" :size="18" />
-        </RouterLink>
-        <button v-if="selected <= today" type="button" class="primary big" @click="openQuick">
-          <DiaryIcon name="plus" /> Отметить приступ
-        </button>
+
+        <div class="day-record-group">
+          <h3>Приступы</h3>
+          <p v-if="loading" class="muted" role="status">Загрузка приступов…</p>
+          <p v-else-if="!error && !chosenAttacks.length" class="muted">
+            Нет приступов за выбранный день.
+          </p>
+          <RouterLink
+            v-for="a in chosenAttacks"
+            :key="a.id"
+            class="attack-row"
+            :to="{ name: 'migraine-attack-details', params: { id: a.id } }"
+          >
+            <DiaryIcon name="brain" />
+            <div>
+              <strong>{{ a.intensity }}/10 · {{ locationLabel(a) }}</strong>
+              <small
+                >{{ attackPeriod(a) }} · {{ attackTimeLabel(a) }} ·
+                {{ attackDurationLabel(a) }}</small
+              >
+            </div>
+            <DiaryIcon name="right" :size="18" />
+          </RouterLink>
+          <button v-if="selected <= today" type="button" class="primary big" @click="openQuick">
+            <DiaryIcon name="plus" /> Отметить приступ
+          </button>
+        </div>
+
+        <div class="day-record-group">
+          <h3>Давление и пульс</h3>
+          <p v-if="measurementsLoading" class="muted" role="status">
+            Загрузка измерений…
+          </p>
+          <p v-else-if="measurementsError" class="error" role="alert">
+            {{ measurementsError }}
+            <button class="secondary" type="button" @click="loadMonthMeasurements">
+              Повторить
+            </button>
+          </p>
+          <p v-else-if="!chosenMeasurements.length" class="muted">
+            Нет измерений за выбранный день.
+          </p>
+          <RouterLink
+            v-for="measurement in chosenMeasurements"
+            :key="measurement.id"
+            class="attack-row"
+            :to="{ name: 'vital-measurements', query: { edit: measurement.id } }"
+          >
+            <DiaryIcon name="pulse" />
+            <div>
+              <strong>
+                АД {{ measurement.systolicPressure }}/{{ measurement.diastolicPressure }}
+                мм рт. ст. · Пульс {{ measurement.pulse }}
+              </strong>
+              <small>
+                {{ timeLabel(measurement.measuredAt) }} ·
+                {{ bodyPositionLabel(measurement.bodyPosition) }}
+              </small>
+            </div>
+            <DiaryIcon name="right" :size="18" />
+          </RouterLink>
+        </div>
       </section>
 
       <section v-if="view === 'statistics'" class="panel statistics-panel">
@@ -1091,6 +1353,29 @@ watch(view, () => quickDialog.value?.close())
   border-radius: 10px;
   padding: 0 3px;
   font-size: 9px;
+}
+.calendar-day .measurement-count {
+  left: 0;
+  right: auto;
+  background: #e2f2ef;
+  color: #236a61;
+  border: 1px solid white;
+}
+.measurement-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4b9b91;
+}
+.day-record-group + .day-record-group {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--md-border);
+}
+.day-record-group h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
 }
 .legend {
   display: flex;
