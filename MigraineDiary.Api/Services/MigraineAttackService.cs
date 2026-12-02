@@ -38,6 +38,7 @@ public sealed class MigraineAttackService
 
         var medications = await ValidateAndNormalizeMedicationsAsync(
             userId,
+            period,
             request.Medications,
             cancellationToken);
 
@@ -92,6 +93,7 @@ public sealed class MigraineAttackService
                 {
                     MedicationId = medication.MedicationId,
                     Dosage = medication.Dosage,
+                    TakenDate = medication.TakenDate,
                     TakenAt = medication.TakenAt,
                     Effectiveness = medication.Effectiveness
                         ?? MedicationEffectiveness.NotAssessed
@@ -371,6 +373,73 @@ public sealed class MigraineAttackService
             request.FromDate,
             request.ToDate);
 
+        // Effectiveness is aggregated by actual intake date, not attack start.
+        // The parent attack is used only to identify the owner.
+        var medicationIntakes = _dbContext.AttackMedications
+            .AsNoTracking()
+            .Where(x => x.MigraineAttack.UserId == userId);
+
+        if (request.FromDate.HasValue || request.ToDate.HasValue)
+        {
+            // Legacy unknown dates cannot be assigned to a specific month.
+            medicationIntakes = medicationIntakes.Where(x => x.TakenDate.HasValue);
+
+            if (request.FromDate.HasValue)
+            {
+                var fromDate = request.FromDate.Value;
+                medicationIntakes = medicationIntakes.Where(x => x.TakenDate >= fromDate);
+            }
+
+            if (request.ToDate.HasValue)
+            {
+                var toDate = request.ToDate.Value;
+                medicationIntakes = medicationIntakes.Where(x => x.TakenDate <= toDate);
+            }
+        }
+        else
+        {
+            // Preserve legacy timestamp-range queries; use the calendar date
+            // when an exact time is not available.
+            if (request.From.HasValue)
+            {
+                var from = request.From.Value.ToUniversalTime();
+                var fromDate = DateOnly.FromDateTime(from.UtcDateTime);
+                medicationIntakes = medicationIntakes.Where(x =>
+                    x.TakenAt.HasValue
+                        ? x.TakenAt.Value >= from
+                        : x.TakenDate.HasValue && x.TakenDate.Value >= fromDate);
+            }
+
+            if (request.To.HasValue)
+            {
+                var to = request.To.Value.ToUniversalTime();
+                var toDate = DateOnly.FromDateTime(to.UtcDateTime);
+                medicationIntakes = medicationIntakes.Where(x =>
+                    x.TakenAt.HasValue
+                        ? x.TakenAt.Value <= to
+                        : x.TakenDate.HasValue && x.TakenDate.Value <= toDate);
+            }
+        }
+
+        // Each intake counts independently, including repeats of one drug.
+        var medicationEffectiveness = await medicationIntakes
+            .GroupBy(x => new
+            {
+                x.MedicationId,
+                x.Medication.Name,
+                x.Effectiveness
+            })
+            .Select(group => new MedicationEffectivenessStatisticsItemResponse
+            {
+                MedicationId = group.Key.MedicationId,
+                MedicationName = group.Key.Name,
+                Effectiveness = group.Key.Effectiveness,
+                Count = group.Count()
+            })
+            .OrderBy(x => x.MedicationName)
+            .ThenBy(x => x.Effectiveness)
+            .ToListAsync(cancellationToken);
+
         var attacks = await query
             .Select(x => new
             {
@@ -410,8 +479,7 @@ public sealed class MigraineAttackService
                 KnownDurationAttackCount = 0,
                 UnknownDurationAttackCount = 0,
 
-                MedicationEffectiveness =
-                    Array.Empty<MedicationEffectivenessStatisticsItemResponse>()
+                MedicationEffectiveness = medicationEffectiveness
             };
         }
 
@@ -527,32 +595,7 @@ public sealed class MigraineAttackService
             .OrderByDescending(x => x.Count)
             .ThenBy(x => x.Name)
             .ToListAsync(cancellationToken);
-        // Группировка эффективности применения препаратов.
-        // Учитываются только записи из выбранного периода.
 
-        var medicationEffectiveness = await query
-            .SelectMany(x => x.Medications)
-            .GroupBy(x => new
-            {
-                x.MedicationId,
-                x.Medication.Name,
-                x.Effectiveness
-            })
-            .Select(group => new MedicationEffectivenessStatisticsItemResponse
-            {
-                MedicationId = group.Key.MedicationId,
-
-                MedicationName = group.Key.Name,
-
-                Effectiveness = group.Key.Effectiveness,
-
-                // Количество записей о применении препарата
-                // с соответствующим результатом.
-                Count = group.Count()
-            })
-            .OrderBy(x => x.MedicationName)
-            .ThenBy(x => x.Effectiveness)
-            .ToListAsync(cancellationToken);
 
         return new MigraineAttackStatisticsResponse
         {
@@ -733,6 +776,7 @@ public sealed class MigraineAttackService
         var requestedMedications =
             await ValidateAndNormalizeMedicationsAsync(
                 userId,
+                period,
                 request.Medications,
                 cancellationToken);
 
@@ -922,7 +966,8 @@ public sealed class MigraineAttackService
                 .ToList(),
 
             Medications = attack.Medications
-                .OrderBy(x => x.TakenAt)
+                .OrderBy(x => x.TakenDate)
+                .ThenBy(x => x.TakenAt)
                 .ThenBy(x => x.Medication.Name)
                 .Select(x => new AttackMedicationResponse
                 {
@@ -930,6 +975,7 @@ public sealed class MigraineAttackService
                     MedicationId = x.MedicationId,
                     Name = x.Medication.Name,
                     Dosage = x.Dosage,
+                    TakenDate = x.TakenDate,
                     TakenAt = x.TakenAt,
                     Effectiveness = x.Effectiveness
                 })
@@ -1232,6 +1278,7 @@ public sealed class MigraineAttackService
     private async Task<IReadOnlyList<NormalizedAttackMedication>>
         ValidateAndNormalizeMedicationsAsync(
             Guid userId,
+            NormalizedAttackPeriod period,
             IReadOnlyCollection<AttackMedicationRequest> medications,
             CancellationToken cancellationToken)
     {
@@ -1284,12 +1331,46 @@ public sealed class MigraineAttackService
         }
 
         return medications
-            .Select(x => new NormalizedAttackMedication(
-                x.Id,
-                x.MedicationId,
-                NormalizeText(x.Dosage),
-                x.TakenAt?.ToUniversalTime(),
-                x.Effectiveness))
+            .Select(x =>
+            {
+                // One-day attacks have an unambiguous date. Multi-day attacks
+                // require the date of each separate intake.
+                var takenDate = x.TakenDate ??
+                    (period.StartDate == period.EndDate
+                        ? period.StartDate
+                        : (DateOnly?)null);
+
+                if (!takenDate.HasValue)
+                {
+                    throw new ArgumentException(
+                        "Для каждого приёма препарата необходимо указать дату.");
+                }
+
+                if (takenDate.Value < period.StartDate || takenDate.Value > period.EndDate)
+                {
+                    throw new ArgumentException(
+                        "Дата приёма препарата должна входить в период приступа.");
+                }
+
+                // Compare the calendar day in the original supplied offset
+                // before converting the instant to UTC for PostgreSQL storage.
+                // The frontend must send a timestamp with its local offset when
+                // exact time is given, preserving the intended intake date.
+                if (x.TakenAt.HasValue &&
+                    DateOnly.FromDateTime(x.TakenAt.Value.DateTime) != takenDate.Value)
+                {
+                    throw new ArgumentException(
+                        "Дата и точное время приёма препарата противоречат друг другу.");
+                }
+
+                return new NormalizedAttackMedication(
+                    x.Id,
+                    x.MedicationId,
+                    NormalizeText(x.Dosage),
+                    takenDate.Value,
+                    x.TakenAt?.ToUniversalTime(),
+                    x.Effectiveness);
+            })
             .ToList();
     }
 
@@ -1352,6 +1433,7 @@ public sealed class MigraineAttackService
                     MigraineAttackId = attackId,
                     MedicationId = item.MedicationId,
                     Dosage = item.Dosage,
+                    TakenDate = item.TakenDate,
                     TakenAt = item.TakenAt,
                     Effectiveness = item.Effectiveness
                         ?? MedicationEffectiveness.NotAssessed
@@ -1361,6 +1443,7 @@ public sealed class MigraineAttackService
 
             retained.Add(intake.Id);
             intake.Dosage = item.Dosage;
+            intake.TakenDate = item.TakenDate;
             intake.TakenAt = item.TakenAt;
             if (item.Effectiveness.HasValue)
             {
@@ -1382,6 +1465,7 @@ public sealed class MigraineAttackService
         Guid? Id,
         Guid MedicationId,
         string? Dosage,
+        DateOnly TakenDate,
         DateTimeOffset? TakenAt,
         MedicationEffectiveness? Effectiveness);
 }

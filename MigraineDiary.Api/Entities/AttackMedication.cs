@@ -12,6 +12,9 @@ public sealed class AttackMedication
 
     public string? Dosage { get; set; }
 
+    // Null is retained only for old ambiguous records until they are edited.
+    public DateOnly? TakenDate { get; set; }
+
     public DateTimeOffset? TakenAt { get; set; }
 
     public MedicationEffectiveness Effectiveness { get; set; }

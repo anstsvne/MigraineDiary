@@ -324,6 +324,11 @@ public sealed class AppDbContext : DbContext
             entity.Property(x => x.Dosage)
                 .HasMaxLength(100);
 
+            // Nullable at the database level for pre-existing multi-day intakes.
+            entity.Property(x => x.TakenDate)
+                .HasColumnType("date")
+                .IsRequired(false);
+
             entity.Property(x => x.TakenAt);
 
             entity.Property(x => x.Effectiveness)

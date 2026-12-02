@@ -312,6 +312,12 @@ public sealed class DataExportService
                     .ToString("O"));
         }
 
+        // Preserve the actual intake date even when the exact time is unknown.
+        if (medication.TakenDate.HasValue)
+        {
+            details.Add($"TakenDate={medication.TakenDate.Value:yyyy-MM-dd}");
+        }
+
         // Record effectiveness for every intake, even if it was not assessed.
         details.Add($"Effectiveness={medication.Effectiveness}");
 
