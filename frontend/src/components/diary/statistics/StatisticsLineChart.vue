@@ -19,6 +19,7 @@ const props = defineProps<{
   description: string
   unit: ChartUnit
   points: ChartPoint[]
+  emptyMessage?: string
 }>()
 
 const viewWidth = 720
@@ -148,7 +149,9 @@ function formatPointValue(value: number): string {
       <p>{{ description }}</p>
     </header>
 
-    <p v-if="!hasData" class="chart-empty">За выбранный период недостаточно данных для графика.</p>
+    <p v-if="!hasData" class="chart-empty">
+      {{ emptyMessage ?? 'За выбранный период недостаточно данных для графика.' }}
+    </p>
 
     <svg
       v-else

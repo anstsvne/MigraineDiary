@@ -13,7 +13,7 @@ import { getSymptomLabel, getTriggerLabel } from '@/utils/referenceLabels'
 
 import StatisticsLineChart from '@/components/diary/statistics/StatisticsLineChart.vue'
 
-type PeriodPreset = 'week' | 'month' | 'threeMonths' | 'sixMonths' | 'year' | 'custom'
+type PeriodPreset = 'week' | 'month' | 'threeMonths' | 'sixMonths' | 'year' | 'custom' | 'allTime'
 
 interface PeriodRange {
   from: string
@@ -43,6 +43,7 @@ const periodOptions: { value: PeriodPreset; label: string }[] = [
   { value: 'sixMonths', label: 'Полгода' },
   { value: 'year', label: 'Год' },
   { value: 'custom', label: 'Свой период' },
+  { value: 'allTime', label: 'Всё время' },
 ]
 
 const effectivenessStatuses: {
@@ -208,6 +209,8 @@ const periodRange = computed<PeriodRange | null>(() => {
     case 'year':
       from = addMonths(today, -12)
       break
+    case 'allTime':
+      return null
     case 'custom':
       if (!customFromDate.value || !customToDate.value) return null
 
@@ -224,6 +227,14 @@ const periodRange = computed<PeriodRange | null>(() => {
 })
 
 const rangeLabel = computed(() => {
+  if (selectedPeriod.value === 'allTime') {
+    const firstAttackDate = allTimeStatistics.value?.dailyTrend[0]?.date
+
+    return firstAttackDate
+      ? 'Вся история наблюдений: ' + formatDate(firstAttackDate) + ' — ' + formatDate(today)
+      : 'Вся история наблюдений'
+  }
+
   const range = periodRange.value
 
   return range
@@ -241,17 +252,47 @@ const periodLoading = ref(true)
 const periodError = ref('')
 
 let periodRequestId = 0
+let allTimeRequestId = 0
 
 async function loadAllTimeStatistics(): Promise<void> {
+  const request = ++allTimeRequestId
+
   totalLoading.value = true
   totalError.value = ''
 
+  if (selectedPeriod.value === 'allTime') {
+    periodLoading.value = true
+    periodError.value = ''
+  }
+
   try {
-    allTimeStatistics.value = await getMigraineAttackStatistics()
+    const result = await getMigraineAttackStatistics()
+
+    if (request !== allTimeRequestId) return
+
+    allTimeStatistics.value = result
+
+    if (selectedPeriod.value === 'allTime') {
+      periodStatistics.value = result
+      periodError.value = ''
+    }
   } catch (e) {
-    totalError.value = e instanceof Error ? e.message : 'Не удалось загрузить общую статистику.'
+    if (request !== allTimeRequestId) return
+
+    totalError.value =
+      e instanceof Error ? e.message : 'Не удалось загрузить общую статистику.'
+
+    if (selectedPeriod.value === 'allTime') {
+      periodStatistics.value = null
+    }
   } finally {
-    totalLoading.value = false
+    if (request === allTimeRequestId) {
+      totalLoading.value = false
+
+      if (selectedPeriod.value === 'allTime') {
+        periodLoading.value = false
+      }
+    }
   }
 }
 
@@ -284,14 +325,37 @@ async function loadPeriodStatistics(range: PeriodRange): Promise<void> {
 }
 
 function reloadPeriod(): void {
+  if (selectedPeriod.value === 'allTime') {
+    void loadAllTimeStatistics()
+    return
+  }
+
   if (periodRange.value) {
     void loadPeriodStatistics(periodRange.value)
   }
 }
 
 watch(
-  periodRange,
-  (range) => {
+  [selectedPeriod, periodRange],
+  ([preset, range]) => {
+    if (preset === 'allTime') {
+      periodRequestId++
+      periodError.value = ''
+
+      if (allTimeStatistics.value) {
+        periodStatistics.value = allTimeStatistics.value
+        periodLoading.value = false
+      } else if (totalLoading.value) {
+        periodStatistics.value = null
+        periodLoading.value = true
+      } else {
+        periodStatistics.value = null
+        void loadAllTimeStatistics()
+      }
+
+      return
+    }
+
     if (!range) {
       periodRequestId++
       periodStatistics.value = null
@@ -311,14 +375,16 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   periodRequestId++
+  allTimeRequestId++
 })
 
 const metricCards = computed(() => {
   const stats = periodStatistics.value
-  const hasAttacks = !!stats?.attackCount
+  const hasAttacks = stats !== null && stats.attackCount > 0
+  const cards: { label: string; value: string; caption: string }[] = []
 
-  return [
-    {
+  if (selectedPeriod.value !== 'allTime') {
+    cards.push({
       label: 'Всего приступов',
       value: totalLoading.value
         ? '…'
@@ -326,11 +392,14 @@ const metricCards = computed(() => {
           ? String(allTimeStatistics.value.attackCount)
           : '—',
       caption: 'За всё время',
-    },
+    })
+  }
+
+  cards.push(
     {
-      label: 'Приступы за период',
+      label: selectedPeriod.value === 'allTime' ? 'Всего приступов' : 'Приступы за период',
       value: stats ? String(stats.attackCount) : '—',
-      caption: 'Выбранный период',
+      caption: selectedPeriod.value === 'allTime' ? 'За всё время' : 'Выбранный период',
     },
     {
       label: 'Дни с мигренью',
@@ -339,30 +408,34 @@ const metricCards = computed(() => {
     },
     {
       label: 'Средняя интенсивность',
-      value: hasAttacks ? `${stats.averageIntensity.toFixed(1)}/10` : '—',
+      value: hasAttacks && stats ? stats.averageIntensity.toFixed(1) + '/10' : '—',
       caption: 'По шкале от 1 до 10',
     },
     {
       label: 'Минимальная интенсивность',
-      value: hasAttacks && stats.minIntensity !== null ? `${stats.minIntensity}/10` : '—',
+      value:
+        hasAttacks && stats && stats.minIntensity !== null ? String(stats.minIntensity) + '/10' : '—',
       caption: 'Самый слабый приступ',
     },
     {
       label: 'Максимальная интенсивность',
-      value: hasAttacks && stats.maxIntensity !== null ? `${stats.maxIntensity}/10` : '—',
+      value:
+        hasAttacks && stats && stats.maxIntensity !== null ? String(stats.maxIntensity) + '/10' : '—',
       caption: 'Самый сильный приступ',
     },
     {
       label: 'Средняя продолжительность',
-      value: hasAttacks ? formatDuration(stats.averageDurationMinutes) : '—',
+      value: hasAttacks && stats ? formatDuration(stats.averageDurationMinutes) : '—',
       caption: 'По точному времени',
     },
     {
       label: 'Максимальная продолжительность',
-      value: hasAttacks ? formatDuration(stats.maxDurationMinutes) : '—',
+      value: hasAttacks && stats ? formatDuration(stats.maxDurationMinutes) : '—',
       caption: 'Самый длительный приступ',
     },
-  ]
+  )
+
+  return cards
 })
 
 function buildChartBuckets(
@@ -446,8 +519,25 @@ function buildChartBuckets(
   })
 }
 
+const chartRange = computed<PeriodRange | null>(() => {
+  if (selectedPeriod.value !== 'allTime') {
+    return periodRange.value
+  }
+
+  const firstAttackDate = allTimeStatistics.value?.dailyTrend[0]?.date
+
+  if (!firstAttackDate) {
+    return null
+  }
+
+  return {
+    from: firstAttackDate,
+    to: today,
+  }
+})
+
 const chartBuckets = computed(() => {
-  const range = periodRange.value
+  const range = chartRange.value
   const stats = periodStatistics.value
 
   if (!range || !stats) return []
@@ -604,13 +694,20 @@ function intakeLabel(count: number): string {
       </div>
     </section>
 
-    <p v-if="totalError" class="error" role="alert">
-      Не удалось получить общее количество приступов за всё время.
+    <p v-if="totalError && selectedPeriod !== 'allTime'" class="error" role="alert">
+      Не удалось загрузить общее количество приступов за всё время.
       {{ totalError }}
+      <button type="button" class="secondary" @click="loadAllTimeStatistics">
+        Повторить
+      </button>
     </p>
 
-    <p v-if="periodError" class="error" role="alert">
-      {{ periodError }}
+    <p
+      v-if="periodError || (selectedPeriod === 'allTime' && totalError)"
+      class="error"
+      role="alert"
+    >
+      {{ selectedPeriod === 'allTime' ? totalError : periodError }}
       <button type="button" class="secondary" @click="reloadPeriod">Повторить</button>
     </p>
 
@@ -638,30 +735,46 @@ function intakeLabel(count: number): string {
         <StatisticsLineChart
           class="chart-wide"
           title="Количество приступов"
-          description="Количество приступов по временным интервалам, сгруппированное по дате начала."
+          :description="selectedPeriod === 'allTime'
+            ? 'Количество приступов по временным интервалам за всю историю.'
+            : 'Количество приступов по временным интервалам, сгруппированное по дате начала.'"
+          :empty-message="selectedPeriod === 'allTime'
+            ? 'За всё время недостаточно данных для графика.'
+            : 'За выбранный период недостаточно данных для графика.'"
           unit="count"
           :points="attackCountPoints"
         />
 
         <StatisticsLineChart
           title="Изменение интенсивности"
-          description="Средняя интенсивность приступов в каждом временном интервале."
+          :description="selectedPeriod === 'allTime'
+            ? 'Средняя интенсивность приступов в каждом временном интервале за всю историю.'
+            : 'Средняя интенсивность приступов в каждом временном интервале.'"
+          :empty-message="selectedPeriod === 'allTime'
+            ? 'За всё время недостаточно данных для графика.'
+            : 'За выбранный период недостаточно данных для графика.'"
           unit="intensity"
           :points="intensityPoints"
         />
 
         <StatisticsLineChart
           title="Продолжительность приступов"
-          description="Средняя точная продолжительность приступов с известным временем начала и окончания."
+          :description="selectedPeriod === 'allTime'
+            ? 'Средняя точная продолжительность приступов с известным временем начала и окончания за всю историю.'
+            : 'Средняя точная продолжительность приступов с известным временем начала и окончания.'"
+          :empty-message="selectedPeriod === 'allTime'
+            ? 'За всё время недостаточно данных для графика.'
+            : 'За выбранный период недостаточно данных для графика.'"
           unit="duration"
           :points="durationPoints"
         />
       </div>
 
       <p class="muted small chart-note">
-        Сводные показатели учитывают приступы, пересекающие выбранный период. Временные графики
-        группируют приступы по дате их начала. Поэтому количество на графике может отличаться от
-        общего количества приступов за период.
+        {{ selectedPeriod === 'allTime'
+          ? 'Сводные показатели учитывают всю историю зарегистрированных приступов. Графики группируют приступы по дате их начала.'
+          : 'Сводные показатели учитывают приступы, пересекающие выбранный период. Временные графики группируют приступы по дате их начала. Поэтому количество на графике может отличаться от общего количества приступов за период.'
+        }}
       </p>
 
       <div class="breakdown-grid">
@@ -669,7 +782,10 @@ function intakeLabel(count: number): string {
           <h2>Наиболее частые симптомы</h2>
 
           <p v-if="!periodStatistics.symptoms.length" class="muted empty-message">
-            За выбранный период симптомы не зарегистрированы.
+            {{ selectedPeriod === 'allTime'
+              ? 'За всё время симптомы не зарегистрированы.'
+              : 'За выбранный период симптомы не зарегистрированы.'
+            }}
           </p>
 
           <div v-for="item in periodStatistics.symptoms" :key="item.id" class="bar-row">
@@ -692,7 +808,10 @@ function intakeLabel(count: number): string {
           <h2>Предполагаемые триггеры</h2>
 
           <p v-if="!periodStatistics.triggers.length" class="muted empty-message">
-            За выбранный период триггеры не зарегистрированы.
+            {{ selectedPeriod === 'allTime'
+              ? 'За всё время триггеры не зарегистрированы.'
+              : 'За выбранный период триггеры не зарегистрированы.'
+            }}
           </p>
 
           <div v-for="item in periodStatistics.triggers" :key="item.id" class="bar-row">
@@ -717,13 +836,19 @@ function intakeLabel(count: number): string {
           <div>
             <h2>Эффективность препаратов</h2>
             <p class="muted small">
-              Субъективная оценка результатов отдельных приёмов препаратов за выбранный период.
+              {{ selectedPeriod === 'allTime'
+                ? 'Субъективная оценка результатов отдельных приёмов препаратов за всё время.'
+                : 'Субъективная оценка результатов отдельных приёмов препаратов за выбранный период.'
+              }}
             </p>
           </div>
         </div>
 
         <p v-if="!medicationEffectivenessByMedication.length" class="muted empty-message">
-          За выбранный период нет записей о приёме препаратов.
+          {{ selectedPeriod === 'allTime'
+            ? 'За всё время нет записей о приёме препаратов.'
+            : 'За выбранный период нет записей о приёме препаратов.'
+          }}
         </p>
 
         <div v-else>
@@ -795,8 +920,10 @@ function intakeLabel(count: number): string {
         </div>
 
         <p class="muted small medication-note">
-          Эффективность учитывается для каждого приёма отдельно. Приёмы без известной календарной
-          даты не включаются в статистику выбранного периода.
+          {{ selectedPeriod === 'allTime'
+            ? 'Эффективность учитывается для каждого приёма отдельно. В режиме «Всё время» учитываются все зарегистрированные приёмы, в том числе старые записи без календарной даты.'
+            : 'Эффективность учитывается для каждого приёма отдельно. Приёмы без известной календарной даты не включаются в статистику выбранного периода.'
+          }}
         </p>
       </section>
     </template>
