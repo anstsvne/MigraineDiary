@@ -200,6 +200,12 @@ public sealed class AuthService
             user,
             request.CurrentPassword);
 
+        if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "Новый пароль должен отличаться от текущего.");
+        }
+
         user.PasswordHash =
             _passwordHasher.HashPassword(
                 user,

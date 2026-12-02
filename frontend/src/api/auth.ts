@@ -34,6 +34,17 @@ export interface MeResponse {
   createdAt: string
 }
 
+export interface UpdateProfileRequest {
+  name: string
+  email: string
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string
+  newPassword: string
+  confirmNewPassword: string
+}
+
 export function login(data: LoginRequest) {
   return apiRequest<LoginResponse>('/auth/login', {
     method: 'POST',
@@ -52,4 +63,18 @@ export function register(data: RegisterRequest) {
 
 export function getMe() {
   return apiRequest<MeResponse>('/auth/me')
+}
+
+export function updateProfile(data: UpdateProfileRequest) {
+  return apiRequest<MeResponse>('/auth/me', {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  })
+}
+
+export function changePassword(data: ChangePasswordRequest) {
+  return apiRequest<void>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
 }
