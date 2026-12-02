@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useRoute } from 'vue-router'
-
+import MigraineStatisticsView from '@/views/MigraineStatisticsView.vue'
 import {
   getMigraineAttackCalendar,
   getMigraineAttackStatistics,
@@ -24,7 +24,6 @@ import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
 import { getSymptomLabel } from '@/utils/referenceLabels'
 
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
-
 
 const route = useRoute()
 
@@ -165,8 +164,7 @@ async function loadCalendar(): Promise<void> {
     calendarDays.value = result.days
   } catch (e) {
     if (request !== calendarGeneration) return
-    calendarError.value =
-      e instanceof Error ? e.message : 'Не удалось загрузить отметки календаря.'
+    calendarError.value = e instanceof Error ? e.message : 'Не удалось загрузить отметки календаря.'
   } finally {
     if (request === calendarGeneration) calendarLoading.value = false
   }
@@ -549,9 +547,14 @@ let noticeTimeout: ReturnType<typeof setTimeout> | null = null
 function showNotice(message: string) {
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
   notice.value = message
-  noticeTimeout = setTimeout(() => { notice.value = ''; noticeTimeout = null }, 4500)
+  noticeTimeout = setTimeout(() => {
+    notice.value = ''
+    noticeTimeout = null
+  }, 4500)
 }
-async function openQuick() { await quickDialog.value?.open() }
+async function openQuick() {
+  await quickDialog.value?.open()
+}
 async function onCreated(day: string) {
   const sameMonth = month.value === monthStart(day)
   const sameSelectedDay = selected.value === day
@@ -565,11 +568,6 @@ async function onCreated(day: string) {
     await Promise.all([loadAttacks(day, day), loadCalendar(), loadMonthMeasurements()])
   } else if (view.value === 'today' && sameMonth) {
     await loadAttacks(weekStart.value, addDays(weekStart.value, 6))
-  } else if (view.value === 'statistics' && sameMonth) {
-    await Promise.all([
-      loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1)),
-      loadMedicationStatistics(),
-    ])
   }
 }
 watch(
@@ -586,6 +584,8 @@ watch(
       return
     }
 
+    if (currentView === 'statistics') return
+
     void loadAttacks(month.value, addDays(shiftMonth(month.value, 1), -1))
   },
   { immediate: true },
@@ -597,19 +597,6 @@ watch(
     if (currentView === 'calendar') {
       void loadAttacks(selected.value, selected.value)
     }
-  },
-  { immediate: true },
-)
-
-watch(
-  [view, month],
-  () => {
-    if (view.value !== 'statistics') {
-      medicationStatisticsGeneration++
-      medicationStatisticsLoading.value = false
-      return
-    }
-    void loadMedicationStatistics()
   },
   { immediate: true },
 )
@@ -631,7 +618,7 @@ watch(view, () => quickDialog.value?.close())
               ? 'Отслеживайте своё самочувствие'
               : view === 'calendar'
                 ? 'История наблюдений по дням'
-                : 'Ваши записи за выбранный месяц'
+                : 'Анализ приступов за выбранный период'
           }}
         </p>
       </div>
@@ -639,11 +626,11 @@ watch(view, () => quickDialog.value?.close())
 
     <p v-if="notice" class="notice" role="status" aria-live="polite">{{ notice }}</p>
 
-    <div v-if="error" class="error" role="alert">
+    <div v-if="view !== 'statistics' && error" class="error" role="alert">
       {{ error }} <button class="secondary" @click="reloadCurrentAttacks">Повторить</button>
     </div>
 
-    <p v-if="loading" class="muted" role="status">Загрузка записей…</p>
+    <p v-if="view !== 'statistics' && loading" class="muted" role="status">Загрузка записей…</p>
 
     <div v-if="view === 'today'" class="today-grid">
       <section class="hero panel">
@@ -755,6 +742,8 @@ watch(view, () => quickDialog.value?.close())
       </div>
     </div>
 
+    <MigraineStatisticsView v-else-if="view === 'statistics'" />
+
     <div v-else class="calendar-layout">
       <section v-if="view === 'calendar'" class="panel calendar-panel">
         <div class="month-heading">
@@ -767,9 +756,7 @@ watch(view, () => quickDialog.value?.close())
           </button>
         </div>
 
-        <p v-if="calendarLoading" class="muted small" role="status">
-          Загрузка отметок календаря…
-        </p>
+        <p v-if="calendarLoading" class="muted small" role="status">Загрузка отметок календаря…</p>
         <p v-else-if="calendarError" class="error" role="alert">
           {{ calendarError }}
           <button class="secondary" type="button" @click="loadCalendar">Повторить</button>
@@ -842,9 +829,7 @@ watch(view, () => quickDialog.value?.close())
 
         <div class="day-record-group">
           <h3>Давление и пульс</h3>
-          <p v-if="measurementsLoading" class="muted" role="status">
-            Загрузка измерений…
-          </p>
+          <p v-if="measurementsLoading" class="muted" role="status">Загрузка измерений…</p>
           <p v-else-if="measurementsError" class="error" role="alert">
             {{ measurementsError }}
             <button class="secondary" type="button" @click="loadMonthMeasurements">
@@ -863,8 +848,8 @@ watch(view, () => quickDialog.value?.close())
             <DiaryIcon name="pulse" />
             <div>
               <strong>
-                АД {{ measurement.systolicPressure }}/{{ measurement.diastolicPressure }}
-                мм рт. ст. · Пульс {{ measurement.pulse }}
+                АД {{ measurement.systolicPressure }}/{{ measurement.diastolicPressure }} мм рт. ст.
+                · Пульс {{ measurement.pulse }}
               </strong>
               <small>
                 {{ timeLabel(measurement.measuredAt) }} ·
@@ -876,150 +861,9 @@ watch(view, () => quickDialog.value?.close())
         </div>
       </section>
 
-      <section v-if="view === 'statistics'" class="panel statistics-panel">
-        <div class="month-heading">
-          <button class="icon-button" aria-label="Предыдущий месяц" @click="changeMonth(-1)">
-            <DiaryIcon name="left" />
-          </button>
-          <h2>{{ monthLabel(month) }}</h2>
-          <button class="icon-button" aria-label="Следующий месяц" @click="changeMonth(1)">
-            <DiaryIcon name="right" />
-          </button>
-        </div>
-        <div class="metrics stats">
-          <div>
-            <DiaryIcon name="brain" /><strong>{{
-              loading || error ? '—' : monthAttacks.length
-            }}</strong
-            ><span>Приступы</span>
-          </div>
-          <div>
-            <DiaryIcon name="calendar" /><strong>{{ loading || error ? '—' : monthDays }}</strong
-            ><span>Дни с мигренью</span>
-          </div>
-          <div>
-            <DiaryIcon name="chart" /><strong>{{ loading || error ? '—' : monthAverage }}</strong
-            ><span>Средняя боль</span>
-          </div>
-          <div>
-            <DiaryIcon name="clock" /><strong>{{ loading || error ? '—' : monthDuration }}</strong
-            ><span>Средняя длительность</span>
-          </div>
-        </div>
-        <p class="muted small">
-          Приступы, пересекающие выбранный месяц. Средняя длительность учитывает только записи с
-          обоими точными временами.
-        </p>
-        <h2>Частые симптомы</h2>
-        <p v-if="!loading && !error && !symptomCounts.length" class="muted">
-          Нет данных о симптомах.
-        </p>
-        <div
-          v-for="[name, count] in loading || error ? [] : symptomCounts"
-          :key="name"
-          class="symptom-stat"
-        >
-          <div>
-            <span>{{ getSymptomLabel(name) }}</span
-            ><strong>{{ count }}</strong>
-          </div>
-          <div class="bar">
-            <i :style="{ width: `${(count / Math.max(1, monthAttacks.length)) * 100}%` }" />
-          </div>
-        </div>
-      </section>
 
-      <section v-if="view === 'statistics'" class="panel effectiveness-panel">
-        <div class="effectiveness-heading">
-          <div>
-            <h2>Эффективность препаратов</h2>
-            <p class="muted small">
-              Результаты приёмов препаратов за {{ monthLabel(month).toLowerCase() }}.
-            </p>
-          </div>
-        </div>
 
-        <p v-if="medicationStatisticsLoading" class="muted" role="status">
-          Загрузка статистики эффективности…
-        </p>
 
-        <div v-else-if="medicationStatisticsError" class="error" role="alert">
-          {{ medicationStatisticsError }}
-          <button type="button" class="secondary" @click="loadMedicationStatistics">
-            Повторить
-          </button>
-        </div>
-
-        <p v-else-if="!medicationEffectivenessByMedication.length" class="muted effectiveness-empty">
-          За выбранный месяц нет записей о приёме препаратов.
-        </p>
-
-        <div v-else>
-          <div class="effectiveness-summary">
-            <div
-              v-for="status in effectivenessStatuses"
-              :key="status.value"
-              class="effectiveness-stat"
-              :class="`is-${status.tone}`"
-            >
-              <strong>{{ effectivenessTotals[status.value] }}</strong>
-              <span>{{ status.label }}</span>
-            </div>
-          </div>
-
-          <div class="effectiveness-rate">
-            <div>
-              <strong>Положительный эффект</strong>
-              <span>
-                Доля приёмов, когда препарат помог полностью или частично. Неоценённые приёмы
-                исключены.
-              </span>
-            </div>
-            <strong class="effectiveness-rate-value">
-              {{ positiveEffectRate === null ? '—' : `${positiveEffectRate}%` }}
-            </strong>
-          </div>
-
-          <div class="medication-effectiveness-list">
-            <div
-              v-for="medication in medicationEffectivenessByMedication"
-              :key="medication.medicationId"
-              class="medication-effectiveness-item"
-            >
-              <div class="medication-effectiveness-heading">
-                <strong>{{ medication.medicationName }}</strong>
-                <span>{{ intakeLabel(medication.total) }}</span>
-              </div>
-
-              <div
-                class="effectiveness-bar"
-                role="img"
-                :aria-label="`Распределение результатов приёма препарата ${medication.medicationName}`"
-              >
-                <span
-                  v-for="status in effectivenessStatuses"
-                  :key="status.value"
-                  :class="`effectiveness-segment segment-${status.tone}`"
-                  :style="{
-                    width: `${(medication.counts[status.value] / medication.total) * 100}%`,
-                  }"
-                />
-              </div>
-
-              <div class="effectiveness-counts">
-                <span
-                  v-for="status in effectivenessStatuses"
-                  :key="status.value"
-                  :class="`count-${status.tone}`"
-                >
-                  <i />
-                  {{ status.shortLabel }}: {{ medication.counts[status.value] }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
     </div>
 
     <MigraineAttackDialog
@@ -1460,10 +1304,18 @@ watch(view, () => quickDialog.value?.close())
   color: var(--md-muted);
   font-size: 12px;
 }
-.effectiveness-stat.is-helped strong { color: #418b68; }
-.effectiveness-stat.is-partial strong { color: #a67b2f; }
-.effectiveness-stat.is-no-help strong { color: #b85b65; }
-.effectiveness-stat.is-not-assessed strong { color: var(--md-muted); }
+.effectiveness-stat.is-helped strong {
+  color: #418b68;
+}
+.effectiveness-stat.is-partial strong {
+  color: #a67b2f;
+}
+.effectiveness-stat.is-no-help strong {
+  color: #b85b65;
+}
+.effectiveness-stat.is-not-assessed strong {
+  color: var(--md-muted);
+}
 .effectiveness-rate {
   display: flex;
   align-items: center;
@@ -1530,10 +1382,22 @@ watch(view, () => quickDialog.value?.close())
   flex: 0 0 auto;
   height: 100%;
 }
-.segment-helped, .count-helped i { background: #55a981; }
-.segment-partial, .count-partial i { background: #d9b66d; }
-.segment-no-help, .count-no-help i { background: #d77c83; }
-.segment-not-assessed, .count-not-assessed i { background: #b9b2c4; }
+.segment-helped,
+.count-helped i {
+  background: #55a981;
+}
+.segment-partial,
+.count-partial i {
+  background: #d9b66d;
+}
+.segment-no-help,
+.count-no-help i {
+  background: #d77c83;
+}
+.segment-not-assessed,
+.count-not-assessed i {
+  background: #b9b2c4;
+}
 .effectiveness-counts {
   display: flex;
   flex-wrap: wrap;
@@ -1630,29 +1494,87 @@ watch(view, () => quickDialog.value?.close())
 .quick-links a,
 .attack-row,
 .subtle-link,
-.secondary { cursor: pointer; }
-.primary, .week-day, .calendar-day, .icon-button,
-.quick-links a, .attack-row, .subtle-link, .secondary {
-  transition: background .18s ease, color .18s ease, border-color .18s ease,
-    box-shadow .18s ease, transform .18s ease;
+.secondary {
+  cursor: pointer;
 }
-.primary:hover:not(:disabled) { filter: brightness(1.07); box-shadow: 0 9px 22px #7548ad33; transform: translateY(-1px); }
-.week-day:hover, .week-day:focus-visible { background: #eee0fa; box-shadow: inset 0 0 0 1px #c7a4e3; }
-.week-day.current:hover { background: #e6d1f6; }
-.calendar-day:hover:not(:disabled), .calendar-day:focus-visible {
-  border-color: #a171cc; box-shadow: 0 0 0 3px #caa8e860; transform: scale(1.06);
+.primary,
+.week-day,
+.calendar-day,
+.icon-button,
+.quick-links a,
+.attack-row,
+.subtle-link,
+.secondary {
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
 }
-.icon-button:hover:not(:disabled) { background: #eee0fa; transform: scale(1.06); }
-.quick-links a:hover, .quick-links a:focus-visible,
-.attack-row:hover, .attack-row:focus-visible {
-  background: #f4e9fb; color: #663699; border-radius: 13px; padding-left: 12px; padding-right: 9px;
+.primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow: 0 9px 22px #7548ad33;
+  transform: translateY(-1px);
 }
-.subtle-link:hover, .subtle-link:focus-visible { color: #5d2f94 !important; text-decoration: underline; transform: translateY(-1px); }
-.secondary:hover:not(:disabled) { border-color: #b58dd8; background: #f4e9fb; }
-.diary-page :is(button, a):focus-visible { outline: 3px solid #9161c8; outline-offset: 3px; }
+.week-day:hover,
+.week-day:focus-visible {
+  background: #eee0fa;
+  box-shadow: inset 0 0 0 1px #c7a4e3;
+}
+.week-day.current:hover {
+  background: #e6d1f6;
+}
+.calendar-day:hover:not(:disabled),
+.calendar-day:focus-visible {
+  border-color: #a171cc;
+  box-shadow: 0 0 0 3px #caa8e860;
+  transform: scale(1.06);
+}
+.icon-button:hover:not(:disabled) {
+  background: #eee0fa;
+  transform: scale(1.06);
+}
+.quick-links a:hover,
+.quick-links a:focus-visible,
+.attack-row:hover,
+.attack-row:focus-visible {
+  background: #f4e9fb;
+  color: #663699;
+  border-radius: 13px;
+  padding-left: 12px;
+  padding-right: 9px;
+}
+.subtle-link:hover,
+.subtle-link:focus-visible {
+  color: #5d2f94 !important;
+  text-decoration: underline;
+  transform: translateY(-1px);
+}
+.secondary:hover:not(:disabled) {
+  border-color: #b58dd8;
+  background: #f4e9fb;
+}
+.diary-page :is(button, a):focus-visible {
+  outline: 3px solid #9161c8;
+  outline-offset: 3px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .primary, .week-day, .calendar-day, .icon-button, .quick-links a, .attack-row, .subtle-link, .secondary { transition: none; }
-  .primary:hover:not(:disabled), .calendar-day:hover:not(:disabled), .icon-button:hover:not(:disabled),
-  .subtle-link:hover { transform: none; }
+  .primary,
+  .week-day,
+  .calendar-day,
+  .icon-button,
+  .quick-links a,
+  .attack-row,
+  .subtle-link,
+  .secondary {
+    transition: none;
+  }
+  .primary:hover:not(:disabled),
+  .calendar-day:hover:not(:disabled),
+  .icon-button:hover:not(:disabled),
+  .subtle-link:hover {
+    transform: none;
+  }
 }
 </style>
