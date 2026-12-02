@@ -16,6 +16,7 @@ import MigraineAttackDetailsView from '@/views/MigraineAttackDetailsView.vue'
 
 import VitalMeasurementsView from '@/views/VitalMeasurementsView.vue'
 import MedicationsView from '@/views/MedicationsView.vue'
+import DataExportView from '@/views/DataExportView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -53,6 +54,11 @@ const router = createRouter({
           path: '/profile',
           name: 'profile',
           component: ProfileView,
+        },
+        {
+          path: '/data-export',
+          name: 'data-export',
+          component: DataExportView,
         },
         {
           path: '/medications',
