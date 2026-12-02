@@ -59,6 +59,9 @@ async function handleLogin() {
       <h1>Добро пожаловать!</h1>
 
       <p class="description">Войдите в аккаунт, чтобы продолжить работу с дневником мигрени.</p>
+      <p v-if="route.query.passwordChanged === '1'" class="notice" role="status">
+        Пароль изменён. Войдите с новым паролем.
+      </p>
 
       <form @submit.prevent="handleLogin">
         <div class="form-group">
@@ -137,6 +140,15 @@ h1 {
   color: #737b8e;
   line-height: 1.6;
   margin-bottom: 30px;
+}
+
+.notice {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f3eafa;
+  color: #6554bc;
+  font-size: 14px;
 }
 
 .form-group {

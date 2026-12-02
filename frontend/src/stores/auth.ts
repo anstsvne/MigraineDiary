@@ -1,17 +1,24 @@
 import { ApiError } from '@/api/http'
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-
-import { login, getMe, type LoginRequest, type MeResponse } from '@/api/auth'
+import {
+  login,
+  getMe,
+  updateProfile,
+  changePassword,
+  type LoginRequest,
+  type MeResponse,
+  type UpdateProfileRequest,
+  type ChangePasswordRequest,
+} from '@/api/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref(sessionStorage.getItem('accessToken') ?? '')
-
   const userName = ref(sessionStorage.getItem('userName') ?? '')
-
   const expiresAt = ref(sessionStorage.getItem('expiresAt') ?? '')
-
   const currentUser = ref<MeResponse | null>(null)
+  let sessionVersion = 0
+  let profileVersion = 0
 
   function hasValidToken() {
     return (
@@ -24,29 +31,36 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => hasValidToken())
 
   function signOut() {
+    sessionVersion++
+    profileVersion++
     accessToken.value = ''
     userName.value = ''
     expiresAt.value = ''
     currentUser.value = null
-
     sessionStorage.removeItem('accessToken')
     sessionStorage.removeItem('userName')
     sessionStorage.removeItem('expiresAt')
   }
 
   async function signIn(data: LoginRequest) {
+    const version = ++sessionVersion
     const response = await login(data)
-
+    if (version !== sessionVersion) throw new Error('Сессия изменилась. Повторите вход.')
+    profileVersion++
     accessToken.value = response.accessToken
     userName.value = response.name
     expiresAt.value = response.expiresAt
     currentUser.value = null
-
     sessionStorage.setItem('accessToken', response.accessToken)
-
     sessionStorage.setItem('userName', response.name)
-
     sessionStorage.setItem('expiresAt', response.expiresAt)
+  }
+
+  function applyUser(user: MeResponse) {
+    currentUser.value = user
+    userName.value = user.name
+    sessionStorage.setItem('userName', user.name)
+    return user
   }
 
   async function loadCurrentUser() {
@@ -54,28 +68,46 @@ export const useAuthStore = defineStore('auth', () => {
       signOut()
       return null
     }
-
+    const session = sessionVersion
+    const token = accessToken.value
+    const request = ++profileVersion
     try {
       const user = await getMe()
-
-      currentUser.value = user
-      userName.value = user.name
-
-      sessionStorage.setItem('userName', user.name)
-
-      return user
+      if (session !== sessionVersion || token !== accessToken.value) return null
+      if (request !== profileVersion) return currentUser.value
+      return applyUser(user)
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
+      if (error instanceof ApiError && error.status === 401 && session === sessionVersion && token === accessToken.value) {
         signOut()
       }
-
       throw error
     }
   }
 
-  if (!hasValidToken()) {
-    signOut()
+  async function saveProfile(data: UpdateProfileRequest) {
+    if (!hasValidToken()) throw new ApiError(401, 'Сессия истекла. Войдите заново.')
+    const session = sessionVersion
+    const token = accessToken.value
+    // Invalidate pending profile reads so they cannot restore old profile values.
+    profileVersion++
+    const user = await updateProfile(data)
+    if (session !== sessionVersion || token !== accessToken.value) return null
+    profileVersion++
+    return applyUser(user)
   }
+
+  async function replacePassword(data: ChangePasswordRequest): Promise<boolean> {
+    if (!hasValidToken()) throw new ApiError(401, 'Сессия истекла. Войдите заново.')
+    const session = sessionVersion
+    const token = accessToken.value
+    await changePassword(data)
+    if (session !== sessionVersion || token !== accessToken.value) return false
+    // The API does not revoke existing JWTs. End the current browser session.
+    signOut()
+    return true
+  }
+
+  if (!hasValidToken()) signOut()
 
   return {
     accessToken,
@@ -86,5 +118,7 @@ export const useAuthStore = defineStore('auth', () => {
     signIn,
     signOut,
     loadCurrentUser,
+    saveProfile,
+    replacePassword,
   }
 })

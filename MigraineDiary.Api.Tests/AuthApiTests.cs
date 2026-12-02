@@ -383,6 +383,28 @@ public sealed class AuthApiTests
     }
 
     [Fact]
+    public async Task ChangePassword_WithSamePassword_ShouldReturnBadRequest()
+    {
+        var session = await CreateUserAndLoginAsync();
+
+        var response = await SendAuthorizedAsync(
+            HttpMethod.Post,
+            "/api/auth/change-password",
+            session.Token,
+            new ChangePasswordRequest
+            {
+                CurrentPassword = session.Password,
+                NewPassword = session.Password,
+                ConfirmNewPassword = session.Password
+            });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var loginResponse = await LoginAsync(session.Email, session.Password);
+        Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
+    }
+
+    [Fact]
     public async Task ChangePassword_WithWrongCurrentPassword_ShouldReturnBadRequest()
     {
         var session =
