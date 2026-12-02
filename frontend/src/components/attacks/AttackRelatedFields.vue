@@ -17,6 +17,8 @@ const props = defineProps<{
   symptoms: AttackSymptomRequest[]
   triggers: AttackTriggerRequest[]
   medications: AttackMedicationRequest[]
+  startDate: string
+  endDate: string
   disabled?: boolean
 }>()
 
@@ -177,31 +179,109 @@ function updateTriggerDescription(id: string, event: Event) {
 
 // Препараты
 
-function toLocalDateTime(value?: string | null): string {
+function toLocalTime(value?: string | null): string {
   if (!value) return ''
 
   const date = new Date(value)
-
   if (Number.isNaN(date.getTime())) return ''
 
   const pad = (number: number) => String(number).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/**
+ * Формирует ISO-8601 с локальным смещением часового пояса.
+ * API сначала сверяет календарную дату с датой в TakenAt и только потом
+ * переводит время в UTC, поэтому здесь нельзя использовать toISOString().
+ */
+function buildTakenAt(dateValue?: string | null, timeValue?: string | null): string | null {
+  if (!dateValue || !timeValue) return null
+
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue)
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeValue)
+
+  if (!dateMatch || !timeMatch) return null
+
+  const [, yearText, monthText, dayText] = dateMatch
+  const [, hourText, minuteText] = timeMatch
+  const year = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
+  const hours = Number(hourText)
+  const minutes = Number(minuteText)
+
+  if (
+    !year ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null
+  }
+
+  const date = new Date(year, month - 1, day, hours, minutes, 0, 0)
+
+  // Отклоняем несуществующие календарные даты и локальное время, пропущенное при переходе на летнее время.
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day ||
+    date.getHours() !== hours ||
+    date.getMinutes() !== minutes
+  ) {
+    return null
+  }
+
+  const pad = (number: number) => String(number).padStart(2, '0')
+  const offsetMinutes = -date.getTimezoneOffset()
+  const offsetSign = offsetMinutes >= 0 ? '+' : '-'
+  const absoluteOffset = Math.abs(offsetMinutes)
+  const offsetHours = Math.floor(absoluteOffset / 60)
+  const offsetRemainder = absoluteOffset % 60
 
   return (
-    `${date.getFullYear()}-` +
-    `${pad(date.getMonth() + 1)}-` +
-    `${pad(date.getDate())}T` +
-    `${pad(date.getHours())}:` +
-    `${pad(date.getMinutes())}`
+    `${dateValue}T${pad(hours)}:${pad(minutes)}:00` +
+    `${offsetSign}${pad(offsetHours)}:${pad(offsetRemainder)}`
+  )
+}
+
+function isDateWithinAttack(value?: string | null): boolean {
+  return Boolean(
+    value &&
+      props.startDate &&
+      props.endDate &&
+      value >= props.startDate &&
+      value <= props.endDate,
+  )
+}
+
+function updateMedication(index: number, changes: Partial<AttackMedicationRequest>) {
+  if (props.disabled) return
+
+  emit(
+    'update:medications',
+    props.medications.map((item, itemIndex) =>
+      itemIndex === index ? { ...item, ...changes } : item,
+    ),
   )
 }
 
 function addMedication() {
-  if (props.disabled || medicationOptions.value.length === 0) {
+  if (
+    props.disabled ||
+    !props.startDate ||
+    !props.endDate ||
+    medicationOptions.value.length === 0
+  ) {
     return
   }
 
   const medication = medicationOptions.value[0]
-
   if (!medication) return
 
   emit('update:medications', [
@@ -209,6 +289,7 @@ function addMedication() {
     {
       medicationId: medication.id,
       dosage: null,
+      takenDate: props.startDate,
       takenAt: null,
       effectiveness: 'NotAssessed',
     },
@@ -224,20 +305,48 @@ function removeMedication(index: number) {
   )
 }
 
-function updateMedication(index: number, changes: Partial<AttackMedicationRequest>) {
-  emit(
-    'update:medications',
-    props.medications.map((item, itemIndex) =>
-      itemIndex === index ? { ...item, ...changes } : item,
-    ),
-  )
+function updateMedicationDate(index: number, event: Event) {
+  const value = readValue(event)
+  const medication = props.medications[index]
+
+  if (!medication) return
+
+  if (value && !isDateWithinAttack(value)) {
+    const input = event.target as HTMLInputElement
+    input.value = medication.takenDate ?? ''
+    return
+  }
+
+  const currentTime = toLocalTime(medication.takenAt)
+
+  updateMedication(index, {
+    takenDate: value || null,
+    takenAt: value ? buildTakenAt(value, currentTime) : null,
+  })
+}
+
+function updateMedicationTime(index: number, event: Event) {
+  const value = readValue(event)
+  const medication = props.medications[index]
+
+  if (!medication?.takenDate) return
+
+  const takenAt = value ? buildTakenAt(medication.takenDate, value) : null
+
+  if (value && !takenAt) {
+    const input = event.target as HTMLInputElement
+    input.value = toLocalTime(medication.takenAt)
+    return
+  }
+
+  updateMedication(index, { takenAt })
 }
 
 function changeMedication(index: number, event: Event) {
   const medicationId = readValue(event)
   if (props.medications[index]?.medicationId === medicationId) return
 
-  // Это новый приём: нельзя переиспользовать ID и эффективность старого.
+  // При смене препарата создаётся новый приём; дата, время и дозировка сохраняются.
   updateMedication(index, {
     medicationId,
     id: null,
@@ -250,27 +359,17 @@ function changeMedicationEffectiveness(index: number, event: Event) {
     effectiveness: readValue(event) as MedicationEffectiveness,
   })
 }
-function updateMedicationDate(index: number, event: Event) {
-  const value = readValue(event)
-
-  if (!value) {
-    updateMedication(index, { takenAt: null })
-    return
-  }
-
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) return
-
-  updateMedication(index, {
-    takenAt: date.toISOString(),
-  })
-}
 
 async function saveNewMedication() {
   const name = newMedicationName.value.trim()
 
-  if (!name || creatingMedication.value || props.disabled) {
+  if (
+    !name ||
+    creatingMedication.value ||
+    props.disabled ||
+    !props.startDate ||
+    !props.endDate
+  ) {
     return
   }
 
@@ -292,6 +391,7 @@ async function saveNewMedication() {
       {
         medicationId: medication.id,
         dosage: null,
+        takenDate: props.startDate,
         takenAt: null,
         effectiveness: 'NotAssessed',
       },
@@ -418,8 +518,8 @@ onMounted(() => {
       <h2>Принятые препараты</h2>
 
       <p class="section-description">
-        Укажите препараты, которые вы принимали в связи с этим приступом, их дозировку и время
-        приёма.
+        Добавьте каждый приём отдельно: укажите препарат, дозировку и дату. Точное время приёма
+        можно не указывать.
       </p>
 
       <p v-if="medicationsLoading" class="state-text">Загрузка препаратов...</p>
@@ -461,7 +561,7 @@ onMounted(() => {
 
         <div class="medication-grid">
           <div class="form-field">
-            <label :for="`dosage-${index}`"> Дозировка </label>
+            <label :for="`dosage-${index}`">Дозировка</label>
 
             <input
               :id="`dosage-${index}`"
@@ -479,14 +579,39 @@ onMounted(() => {
           </div>
 
           <div class="form-field">
-            <label :for="`taken-${index}`"> Время приёма </label>
+            <label :for="`taken-date-${index}`">Дата приёма *</label>
 
             <input
-              :id="`taken-${index}`"
-              type="datetime-local"
-              :value="toLocalDateTime(medication.takenAt)"
+              :id="`taken-date-${index}`"
+              type="date"
+              :value="medication.takenDate ?? ''"
+              :min="startDate || undefined"
+              :max="endDate || startDate || undefined"
               :disabled="disabled"
+              required
               @change="updateMedicationDate(index, $event)"
+            />
+
+            <p v-if="!medication.takenDate" class="field-hint">
+              Дата обязательна. Для старой записи укажите её вручную.
+            </p>
+            <p
+              v-else-if="!isDateWithinAttack(medication.takenDate)"
+              class="field-hint field-hint--error"
+            >
+              Дата должна входить в период приступа.
+            </p>
+          </div>
+
+          <div class="form-field">
+            <label :for="`taken-time-${index}`">Время приёма (необязательно)</label>
+
+            <input
+              :id="`taken-time-${index}`"
+              type="time"
+              :value="toLocalTime(medication.takenAt)"
+              :disabled="disabled || !medication.takenDate || !isDateWithinAttack(medication.takenDate)"
+              @change="updateMedicationTime(index, $event)"
             />
           </div>
         </div>
@@ -499,7 +624,11 @@ onMounted(() => {
             :disabled="disabled"
             @change="changeMedicationEffectiveness(index, $event)"
           >
-            <option v-for="option in effectivenessOptions" :key="option.value" :value="option.value">
+            <option
+              v-for="option in effectivenessOptions"
+              :key="option.value"
+              :value="option.value"
+            >
               {{ option.label }}
             </option>
           </select>
@@ -509,7 +638,7 @@ onMounted(() => {
       <button
         type="button"
         class="secondary-button"
-        :disabled="disabled || medicationsLoading || medicationOptions.length === 0"
+        :disabled="disabled || medicationsLoading || medicationOptions.length === 0 || !startDate || !endDate"
         @click="addMedication"
       >
         + Добавить препарат из списка
@@ -626,7 +755,8 @@ onMounted(() => {
 }
 
 input[type='text'],
-input[type='datetime-local'],
+input[type='date'],
+input[type='time'],
 select {
   width: 100%;
   min-width: 0;
@@ -673,7 +803,7 @@ select:disabled {
 
 .medication-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-top: 16px;
 }
@@ -682,6 +812,17 @@ select:disabled {
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+.field-hint {
+  margin: 0;
+  color: #737b8e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.field-hint--error {
+  color: #ba3232;
 }
 
 .effectiveness-field {

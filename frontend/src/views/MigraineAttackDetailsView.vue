@@ -120,6 +120,22 @@ function formatDateTime(value: string | null | undefined): string {
   }).format(date)
 }
 
+function formatTimeOnly(value: string | null | undefined): string {
+  if (!value) {
+    return 'Время не указано'
+  }
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return 'Время не указано'
+  }
+
+  return new Intl.DateTimeFormat('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 function formatAttackMoment(
   dateValue: string | null | undefined,
   dateTimeValue: string | null | undefined,
@@ -519,7 +535,8 @@ watch(
                 <div>
                   <strong>{{ item.name }}</strong>
                   <p v-if="item.dosage">Дозировка: {{ item.dosage }}</p>
-                  <p v-if="item.takenAt">Принят: {{ formatDateTime(item.takenAt) }}</p>
+                  <p>Дата приёма: {{ formatDateOnly(item.takenDate) }}</p>
+                  <p>Время приёма: {{ formatTimeOnly(item.takenAt) }}</p>
                   <p>Эффективность: {{ medicationEffectivenessLabel(item.effectiveness) }}</p>
                 </div>
               </div>

@@ -27,10 +27,13 @@ export interface AttackTriggerRequest {
 }
 
 export interface AttackMedicationRequest {
-  // Существующие приёмы обязаны передавать id при редактировании.
+  // При редактировании существующего приступа ID приёма необходимо сохранять.
   id?: string | null
   medicationId: string
   dosage?: string | null
+  // Календарная дата приёма (YYYY-MM-DD). Для старых записей может быть неизвестна.
+  takenDate?: string | null
+  // Точное время приёма необязательно.
   takenAt?: string | null
   effectiveness?: MedicationEffectiveness | null
 }
@@ -66,6 +69,7 @@ export interface AttackMedicationResponse {
   medicationId: string
   name: string
   dosage: string | null
+  takenDate: string | null
   takenAt: string | null
   effectiveness: MedicationEffectiveness
 }

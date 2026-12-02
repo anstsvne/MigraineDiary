@@ -153,6 +153,7 @@ async function open(): Promise<void> {
     id: m.id,
     medicationId: m.medicationId,
     dosage: m.dosage,
+    takenDate: m.takenDate ?? (pickerEnd.value === startDay.value ? startDay.value : null),
     takenAt: m.takenAt,
     effectiveness: m.effectiveness,
   })) ?? []
@@ -197,6 +198,17 @@ async function save(): Promise<void> {
     formError.value = 'Укажите дату, интенсивность и локализацию боли.'
     return
   }
+  const hasInvalidMedicationDate = medications.value.some(
+    (medication) =>
+      !medication.takenDate ||
+      medication.takenDate < startDay.value ||
+      medication.takenDate > pickerEnd.value,
+  )
+  if (hasInvalidMedicationDate) {
+    formError.value = 'Укажите дату каждого приёма препарата в пределах периода приступа.'
+    return
+  }
+
   const start = startTime.value ? new Date(`${startDay.value}T${startTime.value}`) : null
   const end = endTime.value ? new Date(`${pickerEnd.value}T${endTime.value}`) : null
   if ((start && !Number.isFinite(start.getTime())) || (end && !Number.isFinite(end.getTime()))) {
@@ -222,6 +234,7 @@ async function save(): Promise<void> {
       id: m.id ?? null,
       medicationId: m.medicationId,
       dosage: m.dosage?.trim() || null,
+      takenDate: m.takenDate || null,
       takenAt: m.takenAt || null,
       effectiveness: m.effectiveness ?? null,
     })),
@@ -348,7 +361,8 @@ defineExpose({ open, close, isOpen: () => Boolean(dialog.value?.open) })
       <div v-if="expanded" class="extra-fields">
         <label>Описание боли<textarea v-model="painDescription" maxlength="500" :disabled="saving" rows="2" /></label>
         <AttackRelatedFields v-model:symptoms="symptoms" v-model:triggers="triggers"
-          v-model:medications="medications" :disabled="saving" />
+          v-model:medications="medications"
+          :start-date="startDay" :end-date="pickerEnd" :disabled="saving" />
         <label>Заметки<textarea v-model="notes" maxlength="4000" :disabled="saving" rows="3" /></label>
       </div>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>

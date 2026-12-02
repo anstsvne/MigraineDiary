@@ -102,6 +102,17 @@ async function submitForm() {
     return
   }
 
+  const hasInvalidMedicationDate = medications.value.some(
+    (medication) =>
+      !medication.takenDate ||
+      medication.takenDate < startDate.value ||
+      medication.takenDate > endDate.value,
+  )
+  if (hasInvalidMedicationDate) {
+    errorMessage.value = 'Укажите дату каждого приёма препарата в пределах периода приступа.'
+    return
+  }
+
   // Точное время необязательно
   const startDateTime = startTime.value ? createTimestamp(startDate.value, startTime.value) : null
 
@@ -293,6 +304,8 @@ async function submitForm() {
         v-model:symptoms="symptoms"
         v-model:triggers="triggers"
         v-model:medications="medications"
+        :start-date="startDate"
+        :end-date="endDate || startDate"
         :disabled="saving"
       />
 
