@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MigraineStatisticsView from '@/views/MigraineStatisticsView.vue'
 import VitalStatisticsView from '@/views/VitalStatisticsView.vue'
+import CombinedAnalyticsView from '@/views/CombinedAnalyticsView.vue'
 import {
   getMigraineAttackCalendar,
   getMigraineAttacks,
@@ -22,7 +23,7 @@ import MigraineAttackDialog from '@/components/diary/MigraineAttackDialog.vue'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 
 const route = useRoute()
-const statisticsSection = ref<'migraine' | 'vitals'>('migraine')
+const statisticsSection = ref<'migraine' | 'vitals' | 'combined'>('migraine')
 
 const view = computed(() =>
   route.query.view === 'calendar'
@@ -604,9 +605,13 @@ watch(view, () => quickDialog.value?.close())
         <button type="button" :class="{ active: statisticsSection === 'vitals' }" :aria-pressed="statisticsSection === 'vitals'" @click="statisticsSection = 'vitals'">
           <DiaryIcon name="pulse" /> Давление и пульс
         </button>
+        <button type="button" :class="{ active: statisticsSection === 'combined' }" :aria-pressed="statisticsSection === 'combined'" @click="statisticsSection = 'combined'">
+          <DiaryIcon name="chart" /> Совместный анализ
+        </button>
       </nav>
       <MigraineStatisticsView v-if="statisticsSection === 'migraine'" />
-      <VitalStatisticsView v-else />
+      <VitalStatisticsView v-else-if="statisticsSection === 'vitals'" />
+      <CombinedAnalyticsView v-else />
     </div>
 
     <div v-else class="calendar-layout">
@@ -1253,9 +1258,9 @@ watch(view, () => quickDialog.value?.close())
   }
 }
 .statistics-layout { display: grid; gap: 18px; }
-.statistics-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.statistics-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .statistics-tabs button { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 14px 12px; border: 1px solid var(--md-border); border-radius: 15px; background: var(--md-card); color: var(--md-dark); font: inherit; font-weight: 650; cursor: pointer; }
 .statistics-tabs button:hover { border-color: var(--md-primary); }
 .statistics-tabs button.active { background: var(--md-primary); color: white; border-color: var(--md-primary); }
-@media (max-width: 480px) { .statistics-tabs button { font-size: 13px; padding: 12px 8px; } }
+@media (max-width: 560px) { .statistics-tabs { grid-template-columns: 1fr; } .statistics-tabs button { font-size: 13px; padding: 12px 8px; } }
 </style>
