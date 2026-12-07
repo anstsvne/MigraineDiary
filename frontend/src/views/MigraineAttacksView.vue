@@ -19,6 +19,8 @@ type AttackSearchFilters = Pick<
   | 'toDate'
   | 'minIntensity'
   | 'maxIntensity'
+  | 'minDurationMinutes'
+  | 'maxDurationMinutes'
   | 'painLocation'
   | 'symptomId'
   | 'triggerId'
@@ -50,6 +52,8 @@ const filterDraft = reactive({
   to: '',
   minIntensity: '' as number | '',
   maxIntensity: '' as number | '',
+  minDurationMinutes: '' as number | '',
+  maxDurationMinutes: '' as number | '',
   painLocation: '' as PainLocation | '',
   symptomId: '',
   triggerId: '',
@@ -59,6 +63,17 @@ const filterDraft = reactive({
 // Применённые фильтры
 const activeFilters = ref<AttackSearchFilters>({})
 const filterError = ref('')
+
+// Сортировка независима от черновика фильтров и применяется ко всей выборке.
+const sortOptions = {
+  'date-desc': { sortBy: 'date', sortDirection: 'desc', label: 'Сначала новые' },
+  'date-asc': { sortBy: 'date', sortDirection: 'asc', label: 'Сначала старые' },
+  'intensity-desc': { sortBy: 'intensity', sortDirection: 'desc', label: 'Интенсивность: по убыванию' },
+  'intensity-asc': { sortBy: 'intensity', sortDirection: 'asc', label: 'Интенсивность: по возрастанию' },
+  'duration-desc': { sortBy: 'duration', sortDirection: 'desc', label: 'Продолжительность: по убыванию' },
+  'duration-asc': { sortBy: 'duration', sortDirection: 'asc', label: 'Продолжительность: по возрастанию' },
+} as const
+const sortOrder = ref<keyof typeof sortOptions>('date-desc')
 
 const painLocations: Record<PainLocation, string> = {
   LeftSide: 'Левая сторона',
@@ -193,6 +208,14 @@ function buildFilters(): AttackSearchFilters {
     filters.maxIntensity = filterDraft.maxIntensity
   }
 
+  if (typeof filterDraft.minDurationMinutes === 'number') {
+    filters.minDurationMinutes = filterDraft.minDurationMinutes
+  }
+
+  if (typeof filterDraft.maxDurationMinutes === 'number') {
+    filters.maxDurationMinutes = filterDraft.maxDurationMinutes
+  }
+
   if (filterDraft.painLocation) {
     filters.painLocation = filterDraft.painLocation
   }
@@ -214,7 +237,8 @@ function buildFilters(): AttackSearchFilters {
 
 // Список и фильтры используют общий API-клиент.
 function fetchAttacks(filters: AttackSearchFilters, page: number, size: number) {
-  return getMigraineAttacks({ ...filters, page, pageSize: size })
+  const { sortBy, sortDirection } = sortOptions[sortOrder.value]
+  return getMigraineAttacks({ ...filters, sortBy, sortDirection, page, pageSize: size })
 }
 
 let latestRequestId = 0
@@ -268,6 +292,22 @@ function applyFilters() {
     return
   }
 
+  const minDuration = filterDraft.minDurationMinutes
+  const maxDuration = filterDraft.maxDurationMinutes
+  if (
+    [minDuration, maxDuration].some(
+      (value) => value !== '' && (typeof value !== 'number' || !Number.isFinite(value) || value < 0),
+    )
+  ) {
+    filterError.value = 'Продолжительность должна быть неотрицательным числом минут.'
+    return
+  }
+
+  if (typeof minDuration === 'number' && typeof maxDuration === 'number' && minDuration > maxDuration) {
+    filterError.value = 'Минимальная продолжительность не может быть больше максимальной.'
+    return
+  }
+
   activeFilters.value = buildFilters()
   currentPage.value = 1
 
@@ -280,6 +320,8 @@ function resetFilters() {
   filterDraft.to = ''
   filterDraft.minIntensity = ''
   filterDraft.maxIntensity = ''
+  filterDraft.minDurationMinutes = ''
+  filterDraft.maxDurationMinutes = ''
   filterDraft.painLocation = ''
   filterDraft.symptomId = ''
   filterDraft.triggerId = ''
@@ -303,6 +345,11 @@ function changePage(page: number) {
 }
 
 function changePageSize() {
+  currentPage.value = 1
+  void loadAttacks()
+}
+
+function changeSortOrder() {
   currentPage.value = 1
   void loadAttacks()
 }
@@ -374,6 +421,32 @@ onMounted(() => {
               </select>
             </div>
 
+            <div class="filter-field">
+              <label for="filter-min-duration">Мин. продолжительность, мин</label>
+              <input
+                id="filter-min-duration"
+                v-model.number="filterDraft.minDurationMinutes"
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Без ограничения"
+                aria-describedby="duration-filter-hint"
+              />
+            </div>
+
+            <div class="filter-field">
+              <label for="filter-max-duration">Макс. продолжительность, мин</label>
+              <input
+                id="filter-max-duration"
+                v-model.number="filterDraft.maxDurationMinutes"
+                type="number"
+                min="0"
+                step="any"
+                placeholder="Без ограничения"
+                aria-describedby="duration-filter-hint"
+              />
+            </div>
+
             <div class="filter-field location-filter">
               <label for="filter-location">Локализация боли</label>
               <select id="filter-location" v-model="filterDraft.painLocation">
@@ -427,6 +500,11 @@ onMounted(() => {
             </div>
           </div>
 
+          <p id="duration-filter-hint" class="reference-state">
+            Фильтр по продолжительности учитывает только приступы с известным временем начала и окончания.
+            60 мин = 1 ч.
+          </p>
+
           <p v-if="referencesLoading" class="reference-state" role="status">Загрузка справочников...</p>
 
           <div v-if="referencesError" class="filter-error" role="alert">
@@ -454,6 +532,13 @@ onMounted(() => {
         <strong>{{ totalCount }}</strong>
       </div>
 
+      <div class="sort-field">
+        <label for="attack-sort">Сортировка</label>
+        <select id="attack-sort" v-model="sortOrder" @change="changeSortOrder" :aria-describedby="sortOptions[sortOrder].sortBy === 'duration' ? 'attack-sort-hint' : undefined">
+          <option v-for="(option, key) in sortOptions" :key="key" :value="key">{{ option.label }}</option>
+        </select>
+      </div>
+
       <div class="page-size-field">
         <label for="page-size">Записей на странице</label>
         <select id="page-size" v-model.number="pageSize" :disabled="loading" @change="changePageSize">
@@ -463,6 +548,10 @@ onMounted(() => {
         </select>
       </div>
     </div>
+
+    <p v-if="sortOptions[sortOrder].sortBy === 'duration'" id="attack-sort-hint" class="sort-hint">
+      Приступы с неизвестной продолжительностью отображаются в конце списка.
+    </p>
 
     <div v-if="loading" class="state-panel panel" role="status">
       <span class="spinner" aria-hidden="true"></span>
@@ -683,12 +772,12 @@ onMounted(() => {
   gap: 18px 16px;
 }
 .filter-field { display: flex; flex-direction: column; min-width: 0; gap: 8px; }
-.filter-field label, .page-size-field label {
+.filter-field label, .page-size-field label, .sort-field label {
   color: var(--md-muted, #796a88);
   font-size: 12px;
   font-weight: 650;
 }
-.filter-field input, .filter-field select, .page-size-field select {
+.filter-field input, .filter-field select, .page-size-field select, .sort-field select {
   display: block;
   box-sizing: border-box;
   min-width: 0;
@@ -703,7 +792,7 @@ onMounted(() => {
   font-size: 14px;
   transition: border-color .15s, box-shadow .15s;
 }
-.filter-field input:focus-visible, .filter-field select:focus-visible, .page-size-field select:focus-visible {
+.filter-field input:focus-visible, .filter-field select:focus-visible, .page-size-field select:focus-visible, .sort-field select:focus-visible {
   outline: 2px solid #b78ada;
   outline-offset: 2px;
 }
@@ -748,6 +837,9 @@ onMounted(() => {
 .summary { display: inline-flex; align-items: center; gap: 13px; padding: 13px 19px; background: var(--md-card, #fff); border: 1px solid var(--md-border, #e6d9ef); border-radius: 17px; }
 .summary span { font-size: 13px; color: var(--md-muted, #796a88); }
 .summary strong { font-size: 24px; line-height: 1; color: var(--md-primary, #8051b7); }
+.sort-field { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.sort-field select { width: auto; max-width: 100%; background: var(--md-card, #fff); }
+.sort-hint { margin: -5px 0 18px; color: var(--md-muted, #796a88); font-size: 13px; }
 .page-size-field { display: flex; align-items: center; gap: 12px; }
 .page-size-field select { width: 78px; padding-right: 9px; background: var(--md-card, #fff); }
 
@@ -821,6 +913,8 @@ onMounted(() => {
   .filter-actions button { width: 100%; }
   .list-toolbar { flex-direction: column; align-items: stretch; }
   .summary { justify-content: space-between; }
+  .sort-field { flex-direction: column; align-items: stretch; gap: 8px; }
+  .sort-field select { width: 100%; }
   .page-size-field { justify-content: space-between; }
   .attack-top { flex-direction: column; gap: 14px; }
   .attack-icon { width: 44px; height: 44px; flex-basis: 44px; border-radius: 15px; }
