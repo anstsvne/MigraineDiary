@@ -6,10 +6,11 @@ import MigraineStatisticsView from '@/views/MigraineStatisticsView.vue'
 import VitalStatisticsView from '@/views/VitalStatisticsView.vue'
 import CombinedAnalyticsView from '@/views/CombinedAnalyticsView.vue'
 import {
+  getMigraineAttackStatistics,
   getMigraineAttackCalendar,
   getMigraineAttacks,
 } from '@/api/migraineAttacks'
-import { getVitalMeasurements } from '@/api/vitalMeasurements'
+import { getVitalMeasurements, getVitalMeasurementStatistics } from '@/api/vitalMeasurements'
 
 import type {
   MigraineAttack,
@@ -237,6 +238,7 @@ function reloadCurrentAttacks(): void {
 
 onBeforeUnmount(() => {
   generation++
+  overviewGeneration++
   calendarGeneration++
   measurementsGeneration++
   if (noticeTimeout !== null) clearTimeout(noticeTimeout)
@@ -398,6 +400,42 @@ function averageDuration(items: MigraineAttack[]) {
 const todayCount = computed(() => dayAttacks(today.value).length)
 const todaySeverity = computed(() => dayLevel(today.value))
 
+const overview = ref<{ attacks: number; intensity: number | null; measurements: number } | null>(null)
+const recentAttacks = ref<MigraineAttack[]>([])
+const recentMeasurements = ref<VitalMeasurement[]>([])
+const overviewLoading = ref(false)
+const overviewError = ref('')
+let overviewGeneration = 0
+
+async function loadOverview() {
+  const request = ++overviewGeneration
+  overviewLoading.value = true
+  overviewError.value = ''
+  overview.value = null
+  recentAttacks.value = []
+  recentMeasurements.value = []
+  try {
+    const [a, v, recentA, recentV] = await Promise.all([
+      getMigraineAttackStatistics(),
+      getVitalMeasurementStatistics(),
+      getMigraineAttacks({ page: 1, pageSize: 3, sortBy: 'date', sortDirection: 'desc' }),
+      getVitalMeasurements({ page: 1, pageSize: 3, sortBy: 'date', sortDirection: 'desc' }),
+    ])
+    if (request !== overviewGeneration) return
+    overview.value = { attacks: a.attackCount, intensity: a.attackCount ? a.averageIntensity : null, measurements: v.measurementCount }
+    recentAttacks.value = recentA.items
+    recentMeasurements.value = recentV.items
+  } catch (e) {
+    if (request === overviewGeneration) overviewError.value = e instanceof Error ? e.message : 'Не удалось загрузить сводку.'
+  } finally {
+    if (request === overviewGeneration) overviewLoading.value = false
+  }
+}
+watch(view, (current) => {
+  if (current === 'today') void loadOverview()
+  else overviewGeneration++
+}, { immediate: true })
+
 const quickDialog = ref<InstanceType<typeof MigraineAttackDialog> | null>(null)
 const notice = ref('')
 let noticeTimeout: ReturnType<typeof setTimeout> | null = null
@@ -419,6 +457,7 @@ async function onCreated(day: string) {
 
   selectDay(day)
   showNotice('Приступ сохранён.')
+  if (view.value === 'today') void loadOverview()
 
   // Если месяц или дата изменились, watchers обновят соответствующие данные.
   // При сохранении в уже выбранный день обновляем текущий экран явно.
@@ -487,6 +526,19 @@ watch(view, () => quickDialog.value?.close())
 
     <p v-if="view !== 'statistics' && loading" class="muted" role="status">Загрузка записей…</p>
 
+    <section v-if="view === 'today'" class="panel dashboard-overview">
+      <h2>За всё время</h2>
+      <p v-if="overviewLoading" class="muted" role="status">Загрузка сводки…</p>
+      <p v-else-if="overviewError" class="error" role="alert">
+        {{ overviewError }} <button type="button" class="secondary" @click="loadOverview">Повторить</button>
+      </p>
+      <div v-else class="metrics">
+        <div><DiaryIcon name="brain" /><strong>{{ overview?.attacks ?? '—' }}</strong><span>Всего приступов</span></div>
+        <div><DiaryIcon name="chart" /><strong>{{ overview?.intensity == null ? '—' : overview.intensity.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '/10' }}</strong><span>Средняя интенсивность</span></div>
+        <div><DiaryIcon name="pulse" /><strong>{{ overview?.measurements ?? '—' }}</strong><span>Всего измерений</span></div>
+      </div>
+    </section>
+
     <div v-if="view === 'today'" class="today-grid">
       <section class="hero panel">
         <div class="ring" :class="todaySeverity">
@@ -513,6 +565,10 @@ watch(view, () => quickDialog.value?.close())
         <button type="button" class="primary big" @click="openQuick">
           <DiaryIcon name="plus" /> Отметить приступ
         </button>
+
+        <RouterLink class="dashboard-measurement-link" :to="{ name: 'vital-measurements', query: { new: '1' } }">
+          <DiaryIcon name="plus" /> Добавить измерение
+        </RouterLink>
 
         <div class="week-grid">
           <button
@@ -732,6 +788,30 @@ watch(view, () => quickDialog.value?.close())
       </section>
 
     </div>
+
+    <section v-if="view === 'today'" class="panel dashboard-overview">
+      <h2>Последние записи</h2>
+      <p v-if="overviewLoading" class="muted">Загрузка записей…</p>
+      <p v-else-if="overviewError" class="muted">Записи недоступны. Повторите загрузку сводки.</p>
+      <div v-else class="dashboard-recent">
+        <div>
+          <h3>Приступы</h3>
+          <p v-if="!recentAttacks.length" class="muted">Нет записей о приступах.</p>
+          <RouterLink v-for="a in recentAttacks" :key="a.id" class="attack-row" :to="{ name: 'migraine-attack-details', params: { id: a.id } }">
+            <DiaryIcon name="brain" /><div><strong>{{ a.intensity }}/10 · {{ locationLabel(a) }}</strong><small>{{ attackStartDate(a) }} · {{ attackTimeLabel(a) }}</small></div><DiaryIcon name="right" :size="18" />
+          </RouterLink>
+          <RouterLink class="subtle-link" to="/migraine-attacks">Все приступы <DiaryIcon name="right" :size="16" /></RouterLink>
+        </div>
+        <div>
+          <h3>Давление и пульс</h3>
+          <p v-if="!recentMeasurements.length" class="muted">Нет измерений.</p>
+          <RouterLink v-for="m in recentMeasurements" :key="m.id" class="attack-row" :to="{ name: 'vital-measurements', query: { edit: m.id } }">
+            <DiaryIcon name="pulse" /><div><strong>АД {{ m.systolicPressure }}/{{ m.diastolicPressure }} · Пульс {{ m.pulse }}</strong><small>{{ new Date(m.measuredAt).toLocaleString('ru-RU') }}</small></div><DiaryIcon name="right" :size="18" />
+          </RouterLink>
+          <RouterLink class="subtle-link" to="/vital-measurements">Все измерения <DiaryIcon name="right" :size="16" /></RouterLink>
+        </div>
+      </div>
+    </section>
 
     <MigraineAttackDialog
       ref="quickDialog"
@@ -1263,4 +1343,13 @@ watch(view, () => quickDialog.value?.close())
 .statistics-tabs button:hover { border-color: var(--md-primary); }
 .statistics-tabs button.active { background: var(--md-primary); color: white; border-color: var(--md-primary); }
 @media (max-width: 560px) { .statistics-tabs { grid-template-columns: 1fr; } .statistics-tabs button { font-size: 13px; padding: 12px 8px; } }
+</style>
+
+<style scoped>
+.dashboard-overview { margin: 20px 0; }
+.dashboard-recent { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.dashboard-recent h3 { font-size: 15px; color: var(--md-muted); }
+.dashboard-measurement-link { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 18px; border: 1px solid var(--md-border); border-radius: 999px; color: var(--md-primary); text-decoration: none; font-weight: 650; margin: 10px 0; }
+.dashboard-measurement-link:hover { background: var(--md-soft); }
+@media (max-width: 700px) { .dashboard-recent { grid-template-columns: 1fr; } }
 </style>
