@@ -14,6 +14,7 @@ import type {
   VitalMeasurement,
   VitalMeasurementStatistics,
   VitalMeasurementStatisticsPeriod,
+  VitalMeasurementFilter,
 } from '@/types/vitalMeasurement'
 
 const route = useRoute()
@@ -69,6 +70,75 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const totalCount = ref(0)
 const totalPages = ref(0)
+
+const rangeFields = [
+  { min: 'minSystolicPressure', max: 'maxSystolicPressure', label: 'Верхнее давление' },
+  { min: 'minDiastolicPressure', max: 'maxDiastolicPressure', label: 'Нижнее давление' },
+  { min: 'minPulse', max: 'maxPulse', label: 'Пульс' },
+] as const
+function emptyFilters() {
+  return {
+    fromDate: '', toDate: '', minSystolicPressure: '' as string | number, maxSystolicPressure: '' as string | number,
+    minDiastolicPressure: '' as string | number, maxDiastolicPressure: '' as string | number, minPulse: '' as string | number, maxPulse: '' as string | number,
+    bodyPosition: '' as BodyPosition | '', attackLink: '',
+  }
+}
+const draft = ref(emptyFilters())
+const activeFilters = ref<VitalMeasurementFilter>({})
+const filterError = ref('')
+const hasFilters = computed(() => Object.keys(activeFilters.value).length > 0)
+const sortOptions = [
+  { value: 'date:desc', label: 'Сначала новые' },
+  { value: 'date:asc', label: 'Сначала старые' },
+  { value: 'systolicpressure:asc', label: 'Верхнее давление ↑' },
+  { value: 'systolicpressure:desc', label: 'Верхнее давление ↓' },
+  { value: 'diastolicpressure:asc', label: 'Нижнее давление ↑' },
+  { value: 'diastolicpressure:desc', label: 'Нижнее давление ↓' },
+  { value: 'pulse:asc', label: 'Пульс ↑' },
+  { value: 'pulse:desc', label: 'Пульс ↓' },
+]
+const sortOrder = ref('date:desc')
+function applyFilters() {
+  filterError.value = ''
+  const d = draft.value
+  if (d.fromDate && d.toDate && d.fromDate > d.toDate) {
+    filterError.value = 'Дата начала не может быть позже даты окончания.'
+    return
+  }
+  const next: VitalMeasurementFilter = {}
+  if (d.fromDate) next.fromDate = d.fromDate
+  if (d.toDate) next.toDate = d.toDate
+  for (const field of rangeFields) {
+    const min = d[field.min] === '' ? undefined : Number(d[field.min])
+    const max = d[field.max] === '' ? undefined : Number(d[field.max])
+    if ([min, max].some(v => v !== undefined && (!Number.isSafeInteger(v) || v <= 0))) {
+      filterError.value = `${field.label}: введите положительные целые числа.`
+      return
+    }
+    if (min !== undefined && max !== undefined && min > max) {
+      filterError.value = `${field.label}: минимум не может превышать максимум.`
+      return
+    }
+    if (min !== undefined) next[field.min] = min
+    if (max !== undefined) next[field.max] = max
+  }
+  if (d.bodyPosition) next.bodyPosition = d.bodyPosition
+  if (d.attackLink) next.hasMigraineAttack = d.attackLink === 'linked'
+  activeFilters.value = next
+  currentPage.value = 1
+  void loadMeasurements()
+}
+function resetFilters() {
+  draft.value = emptyFilters()
+  activeFilters.value = {}
+  filterError.value = ''
+  currentPage.value = 1
+  void loadMeasurements()
+}
+function changeSort() {
+  currentPage.value = 1
+  void loadMeasurements()
+}
 
 let latestRequestId = 0
 let latestStatisticsRequestId = 0
@@ -171,6 +241,9 @@ async function loadMeasurements() {
     const response = await getVitalMeasurements({
       page: currentPage.value,
       pageSize: pageSize.value,
+      ...activeFilters.value,
+      sortBy: sortOrder.value.split(':')[0] || 'date',
+      sortDirection: sortOrder.value.endsWith(':asc') ? 'asc' : 'desc',
     })
     if (requestId !== latestRequestId) return
 
@@ -256,7 +329,7 @@ onMounted(() => {
       <div class="overview-card">
         <span class="overview-icon"><DiaryIcon name="history" :size="21" /></span>
         <div>
-          <p>Всего измерений</p>
+          <p>{{ hasFilters ? 'Найдено измерений' : 'Всего измерений' }}</p>
           <strong>{{ totalCount }}</strong>
         </div>
       </div>
@@ -356,8 +429,50 @@ onMounted(() => {
         <span class="eyebrow">МОИ ЗАПИСИ</span>
         <h2>История измерений</h2>
       </div>
+    </div>
+
+    <form class="vital-filters" @submit.prevent="applyFilters">
+      <h3>Фильтры</h3>
+      <div class="vital-filter-grid">
+        <label>Дата с<input v-model="draft.fromDate" type="date" /></label>
+        <label>Дата по<input v-model="draft.toDate" type="date" /></label>
+        <div v-for="field in rangeFields" :key="field.min" class="vital-range">
+          <span>{{ field.label }}</span>
+          <div>
+            <input v-model="draft[field.min]" type="number" min="1" step="1" placeholder="От" :aria-label="field.label + ' от'" />
+            <input v-model="draft[field.max]" type="number" min="1" step="1" placeholder="До" :aria-label="field.label + ' до'" />
+          </div>
+        </div>
+        <label>Положение тела
+          <select v-model="draft.bodyPosition">
+            <option value="">Любое</option><option value="Sitting">Сидя</option>
+            <option value="Standing">Стоя</option><option value="Lying">Лёжа</option>
+          </select>
+        </label>
+        <label>Связь с приступом
+          <select v-model="draft.attackLink">
+            <option value="">Все</option><option value="linked">Связанные</option>
+            <option value="unlinked">Без связи</option>
+          </select>
+        </label>
+      </div>
+      <p v-if="filterError" class="feedback feedback-error" role="alert">{{ filterError }}</p>
+      <div class="vital-filter-actions">
+        <button type="button" class="secondary-button" @click="resetFilters">Сбросить</button>
+        <button type="submit" class="primary-button">Применить фильтры</button>
+      </div>
+    </form>
+
+    <div class="vital-results-toolbar">
+      <div class="vital-results-count"><span>Всего измерений</span><strong>{{ totalCount }}</strong></div>
+      <div class="vital-sort-field">
+        <label for="vital-sort">Сортировка</label>
+        <select id="vital-sort" v-model="sortOrder" @change="changeSort">
+          <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </div>
       <div class="page-size-field">
-        <label for="page-size">Показывать</label>
+        <label for="page-size">Записей на странице</label>
         <select
           id="page-size"
           v-model.number="pageSize"
@@ -394,12 +509,18 @@ onMounted(() => {
       <div class="empty-circle" aria-hidden="true">
         <div class="empty-circle-inner"><DiaryIcon name="pulse" :size="51" /></div>
       </div>
-      <h3>Здесь появятся ваши измерения</h3>
+      <h3>{{ hasFilters ? 'Измерения не найдены' : 'Здесь появятся ваши измерения' }}</h3>
+      <template v-if="hasFilters">
+        <p>Измените параметры поиска или сбросьте фильтры.</p>
+        <button type="button" class="secondary-button" @click="resetFilters">Сбросить фильтры</button>
+      </template>
+      <template v-else>
       <p>Запишите давление и пульс, чтобы наблюдать изменения и сравнивать самочувствие.</p>
       <button type="button" class="primary-button empty-action" @click="openCreate">
         <DiaryIcon name="plus" :size="19" />
         Первое измерение
       </button>
+      </template>
     </section>
 
     <template v-else>
@@ -930,4 +1051,22 @@ onMounted(() => {
   .primary-button:hover { transform: none; }
   .spinner { animation: none; }
 }
+ .vital-filters { padding: 22px; margin-bottom: 18px; border: 1px solid var(--md-border, #e7ddef); border-radius: 22px; background: var(--md-card, #fffdfd); }
+.vital-filters h3 { margin: 0 0 16px; font-size: 18px; }
+.vital-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; }
+.vital-filter-grid label, .vital-range { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; color: var(--md-muted, #71647e); }
+.vital-range > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.vital-filter-grid input, .vital-filter-grid select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid #e2d4eb; border-radius: 12px; background: #fff; color: var(--md-dark, #30223f); font: inherit; }
+.vital-filter-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; margin-top: 24px; }
+.vital-filters .feedback { margin-top: 14px; }
+
+.vital-filter-actions button { min-height: 46px; border-radius: 999px; padding: 10px 20px; }
+.vital-results-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
+.vital-results-count { display: flex; align-items: center; gap: 14px; padding: 12px 19px; border: 1px solid var(--md-border, #e7ddef); border-radius: 17px; background: var(--md-card, #fffdfd); color: var(--md-muted, #71647e); font-size: 13px; }
+.vital-results-count strong { color: var(--md-primary, #7950b5); font-size: 24px; }
+.vital-sort-field { display: flex; align-items: center; gap: 11px; }
+.vital-sort-field label, .vital-results-toolbar .page-size-field label { font-size: 13px; font-weight: 700; color: var(--md-muted, #71647e); }
+.vital-sort-field select, .vital-results-toolbar .page-size-field select { min-height: 46px; padding: 10px 16px; border: 1px solid var(--md-border, #e7ddef); border-radius: 14px; background: var(--md-card, #fffdfd); color: var(--md-dark, #30223f); font: inherit; }
+.vital-sort-field select { width: clamp(180px, 24vw, 300px); }
+@media (max-width: 720px) { .vital-results-toolbar { align-items: stretch; flex-direction: column; } .vital-sort-field, .vital-results-toolbar .page-size-field { justify-content: space-between; } .vital-sort-field select { width: auto; flex: 1; min-width: 0; } }
 </style>
