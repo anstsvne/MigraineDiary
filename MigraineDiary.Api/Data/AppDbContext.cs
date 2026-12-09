@@ -271,6 +271,24 @@ public sealed class AppDbContext : DbContext
                     Id = Guid.Parse(
                         "89999999-9999-9999-9999-999999999999"),
                     Name = "Other"
+                },
+                new Trigger
+                {
+                    Id = Guid.Parse(
+                        "8aaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                    Name = "ExcessSleep"
+                },
+                new Trigger
+                {
+                    Id = Guid.Parse(
+                        "8bbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+                    Name = "Caffeine"
+                },
+                new Trigger
+                {
+                    Id = Guid.Parse(
+                        "8ccccccc-cccc-cccc-cccc-cccccccccccc"),
+                    Name = "ChangeSleepSchedule"
                 });
         });
 
