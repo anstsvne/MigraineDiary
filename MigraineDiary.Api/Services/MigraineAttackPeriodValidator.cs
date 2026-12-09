@@ -7,6 +7,7 @@ internal static class MigraineAttackPeriodValidator
 {
     public static bool IsWithinPeriod(
         DateTimeOffset measuredAt,
+        DateOnly? measuredDate,
         DateOnly startDate,
         DateOnly endDate,
         DateTimeOffset? startAt,
@@ -24,11 +25,10 @@ internal static class MigraineAttackPeriodValidator
         }
 
         // If at least one exact boundary is unknown, also enforce the calendar range.
-        // The current model stores no original measurement timezone, so legacy/date-only
-        // validation uses the UTC calendar date.
-        var measuredDate = DateOnly.FromDateTime(normalizedMeasuredAt.UtcDateTime);
+        // Legacy records have no original local date; retain their UTC fallback.
+        var calendarDate = measuredDate ?? DateOnly.FromDateTime(normalizedMeasuredAt.UtcDateTime);
 
-        if (measuredDate < startDate || measuredDate > endDate)
+        if (calendarDate < startDate || calendarDate > endDate)
         {
             return false;
         }

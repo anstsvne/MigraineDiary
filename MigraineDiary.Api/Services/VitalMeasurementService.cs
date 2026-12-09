@@ -279,11 +279,13 @@ public sealed class VitalMeasurementService
         }
 
         var measuredAt = request.MeasuredAt.Value.ToUniversalTime();
+        var measuredDate = DateOnly.FromDateTime(request.MeasuredAt.Value.DateTime);
 
         await ValidateAttackPeriodAsync(
             userId,
             request.MigraineAttackId,
             measuredAt,
+            measuredDate,
             cancellationToken);
 
         var measurement =
@@ -304,6 +306,7 @@ public sealed class VitalMeasurementService
                     request.Pulse,
 
                 MeasuredAt = measuredAt,
+                MeasuredDate = measuredDate,
 
                 Notes =
                     NormalizeNotes(
@@ -346,6 +349,9 @@ public sealed class VitalMeasurementService
         }
 
         var measuredAt = request.MeasuredAt.Value.ToUniversalTime();
+        var measuredDate = measuredAt == measurement.MeasuredAt
+            ? measurement.MeasuredDate ?? DateOnly.FromDateTime(request.MeasuredAt.Value.DateTime)
+            : DateOnly.FromDateTime(request.MeasuredAt.Value.DateTime);
         var attackId = request.HasMigraineAttackId
             ? request.MigraineAttackId
             : measurement.MigraineAttackId;
@@ -356,6 +362,7 @@ public sealed class VitalMeasurementService
             userId,
             attackId,
             measuredAt,
+            measuredDate,
             cancellationToken);
 
         if (request.HasMigraineAttackId)
@@ -380,6 +387,7 @@ public sealed class VitalMeasurementService
             request.Pulse;
 
         measurement.MeasuredAt = measuredAt;
+        measurement.MeasuredDate = measuredDate;
 
         measurement.Notes =
             NormalizeNotes(
@@ -457,6 +465,7 @@ public sealed class VitalMeasurementService
         Guid userId,
         Guid? attackId,
         DateTimeOffset measuredAt,
+        DateOnly measuredDate,
         CancellationToken cancellationToken)
     {
         if (!attackId.HasValue)
@@ -478,6 +487,7 @@ public sealed class VitalMeasurementService
 
         if (!MigraineAttackPeriodValidator.IsWithinPeriod(
                 measuredAt,
+                measuredDate,
                 attack.StartDate,
                 attack.EndDate,
                 attack.StartAt,

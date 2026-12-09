@@ -20,6 +20,8 @@ public sealed class VitalMeasurement
 
     public DateTimeOffset MeasuredAt { get; set; }
 
+    public DateOnly? MeasuredDate { get; set; }
+
     public string? Notes { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

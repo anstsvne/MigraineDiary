@@ -363,6 +363,9 @@ namespace MigraineDiary.Api.Migrations
                     b.Property<DateTimeOffset>("MeasuredAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly?>("MeasuredDate")
+                        .HasColumnType("date");
+
                     b.Property<Guid?>("MigraineAttackId")
                         .HasColumnType("uuid");
 

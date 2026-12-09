@@ -745,12 +745,13 @@ public sealed class MigraineAttackService
                 .Where(x =>
                     x.MigraineAttackId == attackId &&
                     x.UserId == userId)
-                .Select(x => x.MeasuredAt)
+                .Select(x => new { x.MeasuredAt, x.MeasuredDate })
                 .ToListAsync(cancellationToken);
 
             var containsOutOfPeriodMeasurement = linkedMeasurementTimes.Any(
-                measuredAt => !MigraineAttackPeriodValidator.IsWithinPeriod(
-                    measuredAt,
+                measurement => !MigraineAttackPeriodValidator.IsWithinPeriod(
+                    measurement.MeasuredAt,
+                    measurement.MeasuredDate,
                     period.StartDate,
                     period.EndDate,
                     period.StartAt,

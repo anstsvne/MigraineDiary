@@ -215,6 +215,28 @@ public sealed class VitalMeasurementAttackLinkApiTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("2026-11-12T02:00:00+07:00")]
+    [InlineData("2026-11-12T23:00:00-05:00")]
+    public async Task LocalDateAcrossUtcMidnight_ShouldAllowLinkAndPeriodUpdate(string timestamp)
+    {
+        var token = await LoginNewUserAsync();
+        var attack = await CreateAttackAsync(token);
+        var body = LinkedBody(attack, "Sitting");
+        body["measuredAt"] = timestamp;
+        var measurement = await CreateMeasurementAsync(token, body);
+        await UpdateMeasurementAsync(token, Id(measurement), body);
+        using var updated = await SendAsync(HttpMethod.Put, $"{Attacks}/{attack}", token, new
+        {
+            startDate = "2026-11-12", endDate = "2026-11-13",
+            intensity = 5, painLocation = "LeftSide"
+        });
+        await ReadAsync(updated, HttpStatusCode.OK);
+        body["measuredAt"] = "2026-11-11T23:00:00-05:00";
+        using var rejected = await SendAsync(HttpMethod.Post, Vitals, token, body);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
+
     private static Dictionary<string, object?> MeasurementBody() => new()
     {
         ["systolicPressure"] = 120,
