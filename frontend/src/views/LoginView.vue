@@ -2,6 +2,8 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import DiaryIcon from '@/components/diary/DiaryIcon.vue'
+import '@/assets/public-pages.css'
 
 const router = useRouter()
 const route = useRoute()
@@ -26,7 +28,6 @@ async function handleLogin() {
     })
 
     const redirect = route.query.redirect
-
     let destination = '/dashboard'
 
     if (
@@ -36,7 +37,6 @@ async function handleLogin() {
       !redirect.includes('\\')
     ) {
       const target = router.resolve(redirect)
-
       if (target.matched.length > 0 && target.meta.requiresAuth) {
         destination = target.fullPath
       }
@@ -52,170 +52,51 @@ async function handleLogin() {
 </script>
 
 <template>
-  <main class="login-page">
-    <div class="login-card">
-      <RouterLink to="/" class="back-link"> ← На главную </RouterLink>
+  <main class="public-page public-auth-page">
+    <header class="public-auth-header">
+      <RouterLink class="public-brand" to="/" aria-label="MigraineDiary — главная">
+        <span class="public-brand-symbol"><DiaryIcon name="brain" :size="23" /></span>
+        <span>Migraine<span class="public-brand-accent">Diary</span><small>Дневник мигрени</small></span>
+      </RouterLink>
+      <RouterLink class="public-back-link" to="/"><DiaryIcon name="left" :size="17" /> На главную</RouterLink>
+    </header>
 
-      <h1>Добро пожаловать!</h1>
-
-      <p class="description">Войдите в аккаунт, чтобы продолжить работу с дневником мигрени.</p>
-      <p v-if="route.query.passwordChanged === '1'" class="notice" role="status">
-        Пароль изменён. Войдите с новым паролем.
-      </p>
-
-      <form @submit.prevent="handleLogin">
-        <div class="form-group">
-          <label for="email">Электронная почта</label>
-
-          <input
-            id="email"
-            v-model.trim="email"
-            type="email"
-            placeholder="example@mail.ru"
-            autocomplete="username"
-            required
-          />
+    <div class="public-auth-layout">
+      <section class="public-auth-intro" aria-label="О дневнике">
+        <span class="public-eyebrow"><span class="public-eyebrow-dot"></span> ЛИЧНЫЙ ДНЕВНИК</span>
+        <h1>С возвращением <span>в ваш дневник</span></h1>
+        <p>Продолжайте отслеживать самочувствие, сохранять наблюдения и анализировать историю приступов.</p>
+        <div class="public-auth-illustration" aria-hidden="true">
+          <span class="public-auth-illustration-glow"></span>
+          <div class="public-auth-illustration-center"><DiaryIcon name="brain" :size="63" /></div>
+          <div class="public-auth-illustration-pill"><DiaryIcon name="calendar" :size="18" /> Ваши записи</div>
+          <div class="public-auth-illustration-pill public-auth-pill-right"><DiaryIcon name="chart" :size="18" /> Ваша статистика</div>
         </div>
+      </section>
 
-        <div class="form-group">
-          <label for="password">Пароль</label>
-
-          <input
-            id="password"
-            v-model="password"
-            type="password"
-            placeholder="Введите пароль"
-            autocomplete="current-password"
-            required
-          />
-        </div>
-
-        <p v-if="errorMessage" class="error" role="alert">
-          {{ errorMessage }}
-        </p>
-
-        <button type="submit" :disabled="isLoading">
-          {{ isLoading ? 'Выполняется вход...' : 'Войти' }}
-        </button>
-      </form>
-
-      <p class="register-link">
-        Ещё нет аккаунта?
-        <RouterLink to="/register">Зарегистрироваться</RouterLink>
-      </p>
+      <section class="public-auth-card" aria-labelledby="public-login-title">
+        <span class="public-card-icon"><DiaryIcon name="user" :size="26" /></span>
+        <span class="public-eyebrow">АВТОРИЗАЦИЯ</span>
+        <h2 id="public-login-title">Добро пожаловать!</h2>
+        <p class="public-card-description">Войдите в аккаунт, чтобы продолжить работу с дневником мигрени.</p>
+        <p v-if="route.query.passwordChanged === '1'" class="public-success-notice" role="status">Пароль изменён. Войдите с новым паролем.</p>
+        <form class="public-auth-form" @submit.prevent="handleLogin">
+          <div class="public-form-group">
+            <label for="email">Электронная почта</label>
+            <input id="email" v-model.trim="email" type="email" placeholder="example@mail.ru" autocomplete="username" required />
+          </div>
+          <div class="public-form-group">
+            <label for="password">Пароль</label>
+            <input id="password" v-model="password" type="password" placeholder="Введите пароль" autocomplete="current-password" required />
+          </div>
+          <p v-if="errorMessage" class="public-error" role="alert">{{ errorMessage }}</p>
+          <button type="submit" class="public-button public-button-primary public-submit" :disabled="isLoading">
+            {{ isLoading ? 'Выполняется вход...' : 'Войти в дневник' }}
+            <DiaryIcon v-if="!isLoading" name="right" :size="18" />
+          </button>
+        </form>
+        <p class="public-auth-switch">Ещё нет аккаунта? <RouterLink to="/register">Зарегистрироваться</RouterLink></p>
+      </section>
     </div>
   </main>
 </template>
-
-<style scoped>
-.login-page {
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 24px;
-}
-
-.login-card {
-  width: 100%;
-  max-width: 440px;
-  padding: 40px;
-  background: white;
-  border: 1px solid #e9eaf0;
-  border-radius: 20px;
-}
-
-.back-link {
-  color: #6554bc;
-  font-size: 14px;
-  text-decoration: none;
-}
-
-h1 {
-  margin: 30px 0 12px;
-  font-size: 30px;
-}
-
-.description {
-  color: #737b8e;
-  line-height: 1.6;
-  margin-bottom: 30px;
-}
-
-.notice {
-  margin: 0 0 20px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #f3eafa;
-  color: #6554bc;
-  font-size: 14px;
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-
-label {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-input {
-  padding: 13px 14px;
-  border: 1px solid #dcdfe8;
-  border-radius: 10px;
-  font: inherit;
-  outline: none;
-}
-
-input:focus {
-  border-color: #6554bc;
-}
-
-button {
-  width: 100%;
-  padding: 14px;
-  border: none;
-  border-radius: 10px;
-  background: #6554bc;
-  color: white;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-button:hover:not(:disabled) {
-  background: #5543af;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.error {
-  color: #c0392b;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-@media (max-width: 480px) {
-  .login-card {
-    padding: 28px 22px;
-  }
-}
-.register-link {
-  margin-top: 24px;
-  color: #737b8e;
-  text-align: center;
-  font-size: 14px;
-}
-
-.register-link a {
-  color: #6554bc;
-  text-decoration: none;
-}
-</style>
