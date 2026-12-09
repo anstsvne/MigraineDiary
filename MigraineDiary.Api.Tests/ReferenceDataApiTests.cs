@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MigraineDiary.Api.Contracts.Auth;
@@ -84,7 +84,7 @@ public sealed class ReferenceDataApiTests
         Assert.NotNull(triggers);
 
         Assert.Equal(
-            9,
+            12,
             triggers.Count);
 
         Assert.Contains(
@@ -94,6 +94,15 @@ public sealed class ReferenceDataApiTests
                 Guid.Parse(
                     "81111111-1111-1111-1111-111111111111") &&
                 x.Name == "Stress");
+
+        Assert.Contains(triggers, x =>
+            x.Id == Guid.Parse("8aaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa") && x.Name == "ExcessSleep");
+
+        Assert.Contains(triggers, x =>
+            x.Id == Guid.Parse("8bbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb") && x.Name == "Caffeine");
+
+        Assert.Contains(triggers, x =>
+            x.Id == Guid.Parse("8ccccccc-cccc-cccc-cccc-cccccccccccc") && x.Name == "ChangeSleepSchedule");
     }
 
     private async Task<string>

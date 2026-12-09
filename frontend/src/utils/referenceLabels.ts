@@ -9,6 +9,9 @@ const symptomLabels: Record<string, string> = {
 }
 
 const triggerLabels: Record<string, string> = {
+  ExcessSleep: 'Избыточный сон',
+  Caffeine: 'Кофеин',
+  ChangeSleepSchedule: 'Изменение режима сна',
   BrightLight: 'Яркий свет',
   CertainFoods: 'Определённые продукты',
   Hunger: 'Голод',

@@ -295,6 +295,21 @@ namespace MigraineDiary.Api.Migrations
                         {
                             Id = new Guid("89999999-9999-9999-9999-999999999999"),
                             Name = "Other"
+                        },
+                        new
+                        {
+                            Id = new Guid("8aaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                            Name = "ExcessSleep"
+                        },
+                        new
+                        {
+                            Id = new Guid("8bbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+                            Name = "Caffeine"
+                        },
+                        new
+                        {
+                            Id = new Guid("8ccccccc-cccc-cccc-cccc-cccccccccccc"),
+                            Name = "ChangeSleepSchedule"
                         });
                 });
 
