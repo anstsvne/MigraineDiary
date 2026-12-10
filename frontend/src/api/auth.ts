@@ -78,3 +78,10 @@ export function changePassword(data: ChangePasswordRequest) {
     body: JSON.stringify(data),
   })
 }
+
+export function deleteAccount(password: string) {
+  return apiRequest<void>('/auth/me', {
+    method: 'DELETE',
+    body: JSON.stringify({ password }),
+  })
+}
