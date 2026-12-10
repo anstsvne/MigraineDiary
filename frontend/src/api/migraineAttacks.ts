@@ -50,7 +50,7 @@ export function deleteMigraineAttack(id: string) {
   })
 }
 
-export type MigraineAttackStatisticsPeriod = Pick<
+type MigraineAttackStatisticsPeriod = Pick<
   MigraineAttackFilter, 'from' | 'to' | 'fromDate' | 'toDate'
 >
 

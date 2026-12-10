@@ -88,14 +88,14 @@ public sealed class MedicationEffectivenessApiTests
         var attack = await CreateAttackAsync(token, Intake(medication, "Helped"), Intake(medication, "DidNotHelp"));
         var entries = Intakes(attack);
         Assert.Equal(2, entries.Length);
-        var firstId = Id(Assert.Single(entries.Where(x => Effectiveness(x) == "Helped")));
-        var secondId = Id(Assert.Single(entries.Where(x => Effectiveness(x) == "DidNotHelp")));
+        var firstId = Id(Assert.Single(entries, x => Effectiveness(x) == "Helped"));
+        var secondId = Id(Assert.Single(entries, x => Effectiveness(x) == "DidNotHelp"));
         Assert.NotEqual(firstId, secondId);
         await UpdateAttackAsync(token, Id(attack), Intake(medication, id: secondId), Intake(medication, "PartiallyHelped", firstId));
         var stored = Intakes(await GetAttackAsync(token, Id(attack)));
         Assert.Equal(2, stored.Length);
-        AssertIntake(Assert.Single(stored.Where(x => Id(x) == firstId)), firstId, "PartiallyHelped");
-        AssertIntake(Assert.Single(stored.Where(x => Id(x) == secondId)), secondId, "DidNotHelp");
+        AssertIntake(Assert.Single(stored, x => Id(x) == firstId), firstId, "PartiallyHelped");
+        AssertIntake(Assert.Single(stored, x => Id(x) == secondId), secondId, "DidNotHelp");
     }
 
     [Theory]
@@ -174,14 +174,14 @@ public sealed class MedicationEffectivenessApiTests
         var medication = await CreateMedicationAsync(token);
         var attack = await CreateAttackAsync(token, Intake(medication, "Helped"), Intake(medication, "DidNotHelp", dosage: "100 mg"));
         var entries = Intakes(attack);
-        var keep = Id(Assert.Single(entries.Where(x => Effectiveness(x) == "Helped")));
-        var remove = Id(Assert.Single(entries.Where(x => Effectiveness(x) == "DidNotHelp")));
+        var keep = Id(Assert.Single(entries, x => Effectiveness(x) == "Helped"));
+        var remove = Id(Assert.Single(entries, x => Effectiveness(x) == "DidNotHelp"));
         await UpdateAttackAsync(token, Id(attack), Intake(medication, id: keep), Intake(medication, dosage: "300 mg"));
         var stored = Intakes(await GetAttackAsync(token, Id(attack)));
         Assert.Equal(2, stored.Length);
-        AssertIntake(Assert.Single(stored.Where(x => Id(x) == keep)), keep, "Helped");
+        AssertIntake(Assert.Single(stored, x => Id(x) == keep), keep, "Helped");
         Assert.DoesNotContain(stored, x => Id(x) == remove);
-        var added = Assert.Single(stored.Where(x => Id(x) != keep));
+        var added = Assert.Single(stored, x => Id(x) != keep);
         Assert.Equal("NotAssessed", Effectiveness(added));
         Assert.Equal("300 mg", added.GetProperty("dosage").GetString());
     }
@@ -197,7 +197,7 @@ public sealed class MedicationEffectivenessApiTests
         var stored = Intakes(await GetAttackAsync(token, Id(attack)));
         Assert.Equal(2, stored.Length);
         foreach (var previous in Intakes(attack))
-            AssertIntake(Assert.Single(stored.Where(x => Id(x) == Id(previous))), Id(previous), Effectiveness(previous));
+            AssertIntake(Assert.Single(stored, x => Id(x) == Id(previous)), Id(previous), Effectiveness(previous));
     }
 
     [Fact]
@@ -652,9 +652,9 @@ public sealed class MedicationEffectivenessApiTests
         int expectedCount)
     {
         var item = Assert.Single(
-            rows.Where(x =>
+            rows, x =>
                 x.GetProperty("medicationId").GetGuid() == medicationId &&
-                x.GetProperty("effectiveness").GetString() == effectiveness));
+                x.GetProperty("effectiveness").GetString() == effectiveness);
 
         Assert.Equal(
             expectedCount,

@@ -52,13 +52,13 @@ export interface SaveMigraineAttackRequest {
   medications?: AttackMedicationRequest[]
 }
 
-export interface AttackSymptomResponse {
+interface AttackSymptomResponse {
   symptomId: string
   name: string
   description: string | null
 }
 
-export interface AttackTriggerResponse {
+interface AttackTriggerResponse {
   triggerId: string
   name: string
   description: string | null
@@ -123,13 +123,13 @@ export interface PagedResponse<T> {
   totalPages: number
 }
 
-export interface StatisticsItem {
+interface StatisticsItem {
   id: string
   name: string
   count: number
 }
 
-export interface IntensityDistributionItem {
+interface IntensityDistributionItem {
   intensity: number
   count: number
 }
@@ -144,7 +144,7 @@ export interface MigraineAttackDailyTrendItem {
   maxDurationMinutes: number | null
 }
 
-export interface MedicationEffectivenessStatisticsItem {
+interface MedicationEffectivenessStatisticsItem {
   medicationId: string
   medicationName: string
   effectiveness: MedicationEffectiveness

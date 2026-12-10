@@ -17,11 +17,6 @@ export function getMedications(): Promise<Medication[]> {
   return apiRequest<Medication[]>('/medications')
 }
 
-// Получение препарата по идентификатору
-export function getMedicationById(id: string): Promise<Medication> {
-  return apiRequest<Medication>(`/medications/${encodeURIComponent(id)}`)
-}
-
 // Создание пользовательского препарата
 export function createMedication(data: SaveMedicationRequest): Promise<Medication> {
   return apiRequest<Medication>('/medications', {

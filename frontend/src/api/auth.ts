@@ -5,7 +5,7 @@ export interface LoginRequest {
   password: string
 }
 
-export interface LoginResponse {
+interface LoginResponse {
   accessToken: string
   expiresAt: string
   userId: string
@@ -13,14 +13,14 @@ export interface LoginResponse {
   email: string
 }
 
-export interface RegisterRequest {
+interface RegisterRequest {
   name: string
   email: string
   password: string
   confirmPassword: string
 }
 
-export interface RegisterResponse {
+interface RegisterResponse {
   id: string
   name: string
   email: string

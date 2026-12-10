@@ -1,4 +1,4 @@
-export interface ReferenceItem {
+interface ReferenceItem {
   id: string
   name: string
 }
