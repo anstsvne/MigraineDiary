@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 
 import App from './App.vue'
@@ -30,6 +30,19 @@ setUnauthorizedHandler(() => {
     name: 'login',
     query: redirect ? { redirect } : {},
   })
+})
+
+const authStore = useAuthStore(pinia)
+watch(() => authStore.expiryVersion, () => {
+  if (authStore.hasValidToken()) return
+  const route = router.currentRoute.value
+  if (route.meta.requiresAuth) {
+    void router.replace({ name: 'login', query: { redirect: route.fullPath } })
+  }
+})
+window.addEventListener('focus', () => authStore.checkSessionExpiry())
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') authStore.checkSessionExpiry()
 })
 
 app.mount('#app')

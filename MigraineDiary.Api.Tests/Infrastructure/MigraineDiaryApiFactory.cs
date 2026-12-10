@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
@@ -8,11 +8,13 @@ public sealed class MigraineDiaryApiFactory
     : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
+    private readonly bool _rateLimitingEnabled;
 
     public MigraineDiaryApiFactory(
-        string connectionString)
+        string connectionString, bool rateLimitingEnabled = false)
     {
         _connectionString = connectionString;
+        _rateLimitingEnabled = rateLimitingEnabled;
     }
 
     protected override IHost CreateHost(
@@ -26,6 +28,7 @@ public sealed class MigraineDiaryApiFactory
                 configuration.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
+                        ["RateLimiting:Enabled"] = _rateLimitingEnabled.ToString(),
                         ["ConnectionStrings:Postgres"] =
                             _connectionString,
 

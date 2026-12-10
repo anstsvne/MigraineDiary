@@ -10,6 +10,8 @@ public sealed class User
 
     public required string PasswordHash { get; set; }
 
+    public Guid SecurityStamp { get; set; } = Guid.NewGuid();
+
     public DateTimeOffset CreatedAt { get; set; }
         = DateTimeOffset.UtcNow;
 

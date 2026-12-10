@@ -29,6 +29,8 @@ public sealed class JwtTokenService
                 ClaimTypes.NameIdentifier,
                 user.Id.ToString()),
 
+            new Claim("security_stamp", user.SecurityStamp.ToString()),
+
             new Claim(
                 ClaimTypes.Name,
                 user.Name),

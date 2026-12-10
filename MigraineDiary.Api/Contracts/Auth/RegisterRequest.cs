@@ -15,11 +15,13 @@ public sealed class RegisterRequest
 
     [Required(ErrorMessage = "Пароль обязателен.")]
     [MinLength(8, ErrorMessage = "Пароль должен содержать минимум 8 символов.")]
+    [MaxLength(128, ErrorMessage = "Пароль должен содержать не более 128 символов.")]
     public string Password { get; init; } = string.Empty;
 
     [Required(ErrorMessage = "Подтверждение пароля обязательно.")]
     [Compare(
         nameof(Password),
         ErrorMessage = "Пароль и подтверждение пароля не совпадают.")]
+    [MaxLength(128, ErrorMessage = "Пароль должен содержать не более 128 символов.")]
     public string ConfirmPassword { get; init; } = string.Empty;
 }

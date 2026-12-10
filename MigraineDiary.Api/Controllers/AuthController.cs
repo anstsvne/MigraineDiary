@@ -1,9 +1,10 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using MigraineDiary.Api.Contracts.Auth;
 using MigraineDiary.Api.Exceptions;
 using MigraineDiary.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace MigraineDiary.Api.Controllers;
 
@@ -19,6 +20,7 @@ public sealed class AuthController : ControllerBase
         _authService = authService;
     }
 
+    [EnableRateLimiting("auth-register")]
     [HttpPost("register")]
     public async Task<ActionResult<RegisterResponse>> Register(
         RegisterRequest request,
@@ -32,6 +34,7 @@ public sealed class AuthController : ControllerBase
         return Ok(result);
     }
 
+    [EnableRateLimiting("auth-login")]
     [HttpPost("login")]
     public async Task<ActionResult<LoginResponse>> Login(
         LoginRequest request,
@@ -109,6 +112,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting("auth-change-password")]
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword(
         ChangePasswordRequest request,
@@ -135,6 +139,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting("auth-delete")]
     [HttpDelete("me")]
     public async Task<IActionResult> DeleteMe(
         DeleteAccountRequest request,

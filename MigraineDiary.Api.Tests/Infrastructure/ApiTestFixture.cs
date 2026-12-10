@@ -1,4 +1,4 @@
-﻿using MigraineDiary.Api.Data;
+using MigraineDiary.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
@@ -20,6 +20,9 @@ public sealed class ApiTestFixture : IAsyncLifetime
 
     public HttpClient Client { get; private set; }
         = null!;
+
+    public MigraineDiaryApiFactory CreateRateLimitedFactory() =>
+        new(_postgres.GetConnectionString(), rateLimitingEnabled: true);
 
     public async Task InitializeAsync()
     {
