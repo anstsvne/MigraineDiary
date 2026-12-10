@@ -17,7 +17,10 @@ const confirmNewPassword = ref('')
 const profileError = ref('')
 const profileNotice = ref('')
 const passwordError = ref('')
-const busy = ref<'profile' | 'password' | null>(null)
+const busy = ref<'profile' | 'password' | 'delete' | null>(null)
+const deleteDialog = ref<HTMLDialogElement | null>(null)
+const deletePassword = ref('')
+const deleteError = ref('')
 let disposed = false
 
 const user = computed(() => authStore.currentUser)
@@ -133,13 +136,50 @@ async function savePassword(event: Event) {
     if (!disposed) busy.value = null
   }
 }
+function clearDeletion() {
+  deletePassword.value = ''
+  deleteError.value = ''
+}
+function openDeletion() {
+  if (busy.value || !user.value) return
+  clearDeletion()
+  deleteDialog.value?.showModal()
+}
+function closeDeletion() {
+  if (busy.value === 'delete') return
+  deleteDialog.value?.close()
+  clearDeletion()
+}
+async function confirmDeletion(event: Event) {
+  if (busy.value || !user.value) return
+  const form = event.currentTarget
+  if (!(form instanceof HTMLFormElement)) return
+  const password = String(new FormData(form).get('deletePassword') ?? '')
+  if (!password) return
+  deleteError.value = ''
+  busy.value = 'delete'
+  try {
+    const deleted = await authStore.removeAccount(password)
+    clearDeletion()
+    clearPasswords()
+    deleteDialog.value?.close()
+    if (deleted && !disposed) await router.replace('/')
+  } catch (error) {
+    deletePassword.value = ''
+    if (!disposed && !(await redirectIfExpired())) {
+      deleteError.value = errorText(error, 'Не удалось удалить аккаунт.')
+    }
+  } finally {
+    if (!disposed) busy.value = null
+  }
+}
 async function logout() {
   clearPasswords()
   authStore.signOut()
   await router.replace('/')
 }
 onMounted(() => { void load() })
-onBeforeUnmount(() => { disposed = true; clearPasswords() })
+onBeforeUnmount(() => { disposed = true; clearPasswords(); clearDeletion(); deleteDialog.value?.close() })
 </script>
 
 <template>
@@ -199,7 +239,23 @@ onBeforeUnmount(() => { disposed = true; clearPasswords() })
         <div><h2 id="session-title">Текущая сессия</h2><p class="muted small">Выход из аккаунта на этом устройстве.</p></div>
         <button type="button" class="secondary" :disabled="!!busy" @click="logout"><DiaryIcon name="logout" :size="19" /> Выйти из аккаунта</button>
       </section>
+      <section class="panel session-panel" aria-labelledby="delete-title">
+        <div><h2 id="delete-title">Удаление аккаунта</h2><p class="muted small">Безвозвратное удаление учётной записи и всех данных дневника.</p></div>
+        <button type="button" class="secondary danger-outline" :disabled="!!busy" @click="openDeletion">Удалить аккаунт</button>
+      </section>
     </template>
+    <dialog ref="deleteDialog" class="delete-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-warning" @cancel.prevent="closeDeletion" @close="clearDeletion">
+      <h2 id="delete-dialog-title">Удалить аккаунт?</h2>
+      <p id="delete-warning" class="muted">Это действие необратимо. Все записи о приступах, препараты, измерения давления и пульса будут удалены.</p>
+      <form class="form" @submit.prevent="confirmDeletion">
+        <label for="delete-password">Текущий пароль<input id="delete-password" name="deletePassword" v-model="deletePassword" type="password" autocomplete="current-password" required :disabled="!!busy" /></label>
+        <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
+        <div class="actions">
+          <button type="button" class="secondary" autofocus :disabled="!!busy" @click="closeDeletion">Отмена</button>
+          <button type="submit" class="primary danger-solid" :disabled="!!busy">{{ busy === 'delete' ? 'Удаляем…' : 'Удалить навсегда' }}</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>
 
@@ -231,4 +287,9 @@ h2 { font-size: 19px; margin: 0 0 8px; color: var(--md-dark); overflow-wrap: any
 .error { background: #fce9ed; color: #892b46; }
 .notice { background: var(--md-soft); color: var(--md-primary); }
 @media (max-width: 600px) { .hero { padding: 22px; } .hero-icon { display: none; } .panel { padding: 16px; } .fields { grid-template-columns: 1fr; } }
+.danger-outline { color: #a33550; border-color: #d7a0ad; }
+.danger-outline:hover:not(:disabled) { background: #fce9ed; }
+.danger-solid { background: #a33550; }
+.delete-dialog { box-sizing: border-box; width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--md-border); border-radius: 24px; background: var(--md-card); color: var(--md-dark); box-shadow: 0 16px 60px #30204040; }
+.delete-dialog::backdrop { background: #241a3666; }
 </style>

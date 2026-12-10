@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '../auth'
-import { login, getMe, changePassword } from '@/api/auth'
+import { login, getMe, changePassword, deleteAccount } from '@/api/auth'
 import { ApiError } from '@/api/http'
 
-vi.mock('@/api/auth', () => ({ login: vi.fn(), getMe: vi.fn(), updateProfile: vi.fn(), changePassword: vi.fn() }))
+vi.mock('@/api/auth', () => ({ login: vi.fn(), getMe: vi.fn(), updateProfile: vi.fn(), changePassword: vi.fn(), deleteAccount: vi.fn() }))
 const now = 1700000000000
 function seed(expires = now + 1000) {
   sessionStorage.setItem('accessToken', 'old')
@@ -33,4 +33,43 @@ describe('session security', () => {
   it('clears session after password change', async () => { seed(); const store = useAuthStore(); vi.mocked(changePassword).mockResolvedValue(undefined); expect(await store.replacePassword({ currentPassword: 'old', newPassword: 'new', confirmNewPassword: 'new' })).toBe(true); expect(store.accessToken).toBe('') })
   it('preserves session after rate limit', async () => { seed(); const store = useAuthStore(); vi.mocked(changePassword).mockRejectedValue(new ApiError(429, 'Limited')); await expect(store.replacePassword({ currentPassword: 'old', newPassword: 'new', confirmNewPassword: 'new' })).rejects.toMatchObject({ status: 429 }); expect(store.accessToken).toBe('old') })
   it('keeps expiry timer after failed login', async () => { seed(); const store = useAuthStore(); vi.mocked(login).mockRejectedValue(new Error('Failed')); await expect(store.signIn(credentials)).rejects.toThrow('Failed'); vi.advanceTimersByTime(1000); expect(store.accessToken).toBe('') })
+})
+
+describe('account deletion', () => {
+  it('clears session after successful deletion', async () => {
+    seed()
+    const store = useAuthStore()
+    vi.mocked(deleteAccount).mockResolvedValue(undefined)
+    expect(await store.removeAccount('Password123')).toBe(true)
+    expect(deleteAccount).toHaveBeenCalledWith('Password123')
+    expect(store.accessToken).toBe('')
+    expect(store.currentUser).toBeNull()
+    expect(sessionStorage.getItem('accessToken')).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it.each([400, 429, 0])('preserves session after error %i', async (status) => {
+    seed()
+    const store = useAuthStore()
+    vi.mocked(deleteAccount).mockRejectedValue(new ApiError(status, 'Failed'))
+    await expect(store.removeAccount('wrong')).rejects.toMatchObject({ status })
+    expect(store.accessToken).toBe('old')
+  })
+  it('does not send deletion without a valid session', async () => {
+    const store = useAuthStore()
+    await expect(store.removeAccount('password')).rejects.toMatchObject({ status: 401 })
+    expect(deleteAccount).not.toHaveBeenCalled()
+  })
+  it('does not clear a newer session after a stale deletion response', async () => {
+    seed()
+    const store = useAuthStore()
+    let resolve!: () => void
+    vi.mocked(deleteAccount).mockReturnValue(new Promise<void>(r => { resolve = r }))
+    const pending = store.removeAccount('password')
+    store.signOut()
+    vi.mocked(login).mockResolvedValue(response())
+    await store.signIn(credentials)
+    resolve()
+    expect(await pending).toBe(false)
+    expect(store.accessToken).toBe('new')
+  })
 })

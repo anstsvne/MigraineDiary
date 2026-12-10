@@ -6,6 +6,7 @@ import {
   getMe,
   updateProfile,
   changePassword,
+  deleteAccount,
   type LoginRequest,
   type MeResponse,
   type UpdateProfileRequest,
@@ -131,6 +132,16 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
+  async function removeAccount(password: string): Promise<boolean> {
+    if (!hasValidToken()) throw new ApiError(401, 'Сессия истекла. Войдите заново.')
+    const session = sessionVersion
+    const token = accessToken.value
+    await deleteAccount(password)
+    if (session !== sessionVersion || token !== accessToken.value) return false
+    signOut()
+    return true
+  }
+
   checkSessionExpiry()
 
   return {
@@ -146,5 +157,6 @@ export const useAuthStore = defineStore('auth', () => {
     loadCurrentUser,
     saveProfile,
     replacePassword,
+    removeAccount,
   }
 })
