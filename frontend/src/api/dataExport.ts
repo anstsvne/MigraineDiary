@@ -7,7 +7,7 @@ export interface ExportRange {
 
 // Keep the original local offset: the server uses it to select attack dates,
 // and converts the same boundaries to UTC for vital measurements.
-export function localBoundary(day: string, end: boolean): string {
+function localBoundary(day: string, end: boolean): string {
   const date = new Date(`${day}T${end ? '23:59:59.999' : '00:00:00.000'}`)
   const offset = -date.getTimezoneOffset()
   if (!Number.isFinite(date.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
@@ -20,7 +20,7 @@ export function localBoundary(day: string, end: boolean): string {
   return `${day}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${fraction}${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
 }
 
-export function exportQuery(range: ExportRange | null): string {
+function exportQuery(range: ExportRange | null): string {
   if (!range) return ''
   if (range.from > range.to) throw new Error('Начало периода не может быть позже окончания.')
   const query = new URLSearchParams({ from: localBoundary(range.from, false), to: localBoundary(range.to, true) })

@@ -379,8 +379,8 @@ public sealed class DataExportApiTests
     }
 
     private static string FindRow(string csv, Guid id) => Assert.Single(csv
-        .Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
-        .Where(row => row.StartsWith($"\"{id}\";", StringComparison.Ordinal)));
+        .Split("\r\n", StringSplitOptions.RemoveEmptyEntries),
+        row => row.StartsWith($"\"{id}\";", StringComparison.Ordinal));
 
     private async Task CreateMeasurementAsync(
         string token,

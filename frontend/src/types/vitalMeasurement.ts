@@ -23,7 +23,7 @@ export interface SaveVitalMeasurementRequest {
   bodyPosition?: BodyPosition | null
 }
 
-export interface VitalMeasurementPagination {
+interface VitalMeasurementPagination {
   page?: number
   pageSize?: number
 }

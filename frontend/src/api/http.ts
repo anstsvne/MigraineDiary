@@ -1,4 +1,4 @@
-export interface ApiErrorData {
+interface ApiErrorData {
   status?: number
   code?: string
   message?: string
@@ -20,7 +20,7 @@ export class ApiError extends Error {
   }
 }
 
-export interface ApiRequestOptions extends RequestInit {
+interface ApiRequestOptions extends RequestInit {
   auth?: boolean
 }
 
