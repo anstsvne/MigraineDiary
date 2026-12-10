@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Text;
 using System.Text.Json.Serialization;
 using MigraineDiary.Api.Auth;
@@ -98,25 +100,75 @@ builder.Services
                                 .RequestServices
                                 .GetRequiredService<AppDbContext>();
 
+                        if (!Guid.TryParse(context.Principal?.FindFirstValue("security_stamp"), out var stamp) || stamp == Guid.Empty)
+                        {
+                            context.Fail("Invalid security stamp.");
+                            return;
+                        }
+
                         var userExists =
                             await dbContext.Users
                                 .AsNoTracking()
                                 .AnyAsync(
                                     user =>
-                                        user.Id == userId,
+                                        user.Id == userId && user.SecurityStamp == stamp,
                                     context.HttpContext
                                         .RequestAborted);
 
                         if (!userExists)
                         {
                             context.Fail(
-                                "User no longer exists.");
+                                "User session is no longer valid.");
                         }
                     }
             };
     });
 
 builder.Services.AddAuthorization();
+
+var rateLimitingEnabled = builder.Configuration.GetValue("RateLimiting:Enabled", true);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers["Retry-After"] =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var response = ApiErrorResponseFactory.Create(
+            context.HttpContext, StatusCodes.Status429TooManyRequests,
+            "too_many_requests", "Слишком много запросов. Повторите попытку позже.");
+        await context.HttpContext.Response.WriteAsJsonAsync(response, cancellationToken);
+    };
+
+    void AddPolicy(string name, int limit, bool byUser)
+    {
+        options.AddPolicy(name, context =>
+        {
+            var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var key = byUser && context.User.Identity?.IsAuthenticated == true && userId != null
+                ? "user:" + userId : "ip:" + ip;
+            return rateLimitingEnabled
+                ? RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = limit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                })
+                : RateLimitPartition.GetNoLimiter(key);
+        });
+    }
+
+    AddPolicy("auth-login", 10, false);
+    AddPolicy("auth-register", 5, false);
+    AddPolicy("auth-change-password", 5, true);
+    AddPolicy("auth-delete", 5, true);
+});
 
 builder.Services.AddScoped<
     IPasswordHasher<User>,
@@ -251,7 +303,9 @@ app.UseStatusCodePages(
 
 app.UseHttpsRedirection();
 
+app.UseRouting();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

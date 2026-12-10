@@ -19,6 +19,28 @@ export const useAuthStore = defineStore('auth', () => {
   const currentUser = ref<MeResponse | null>(null)
   let sessionVersion = 0
   let profileVersion = 0
+  const expiryVersion = ref(0)
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined
+
+  function cancelExpiryTimer() {
+    if (expiryTimer !== undefined) clearTimeout(expiryTimer)
+    expiryTimer = undefined
+  }
+
+  function checkSessionExpiry() {
+    cancelExpiryTimer()
+    if (!hasValidToken()) {
+      const hadToken = Boolean(accessToken.value)
+      signOut()
+      if (hadToken) expiryVersion.value++
+      return
+    }
+    const token = accessToken.value
+    expiryTimer = setTimeout(() => {
+      if (token !== accessToken.value) return
+      checkSessionExpiry()
+    }, Math.min(2147483647, Math.max(0, Date.parse(expiresAt.value) - Date.now())))
+  }
 
   function hasValidToken() {
     return (
@@ -31,6 +53,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => hasValidToken())
 
   function signOut() {
+    cancelExpiryTimer()
     sessionVersion++
     profileVersion++
     accessToken.value = ''
@@ -54,6 +77,7 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.setItem('accessToken', response.accessToken)
     sessionStorage.setItem('userName', response.name)
     sessionStorage.setItem('expiresAt', response.expiresAt)
+    checkSessionExpiry()
   }
 
   function applyUser(user: MeResponse) {
@@ -102,12 +126,12 @@ export const useAuthStore = defineStore('auth', () => {
     const token = accessToken.value
     await changePassword(data)
     if (session !== sessionVersion || token !== accessToken.value) return false
-    // The API does not revoke existing JWTs. End the current browser session.
+    // The API revokes existing JWTs. End the current browser session.
     signOut()
     return true
   }
 
-  if (!hasValidToken()) signOut()
+  checkSessionExpiry()
 
   return {
     accessToken,
@@ -115,6 +139,8 @@ export const useAuthStore = defineStore('auth', () => {
     currentUser,
     isAuthenticated,
     hasValidToken,
+    checkSessionExpiry,
+    expiryVersion,
     signIn,
     signOut,
     loadCurrentUser,

@@ -59,6 +59,9 @@ public sealed class AppDbContext : DbContext
             entity.Property(x => x.PasswordHash)
                 .IsRequired();
 
+            entity.Property(x => x.SecurityStamp)
+                .IsRequired();
+
             entity.HasIndex(x => x.Email)
                 .IsUnique();
         });

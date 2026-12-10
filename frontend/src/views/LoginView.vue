@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
@@ -27,6 +27,7 @@ async function handleLogin() {
       password: password.value,
     })
 
+    password.value = ''
     const redirect = route.query.redirect
     let destination = '/dashboard'
 
@@ -49,6 +50,7 @@ async function handleLogin() {
     isLoading.value = false
   }
 }
+onBeforeUnmount(() => { password.value = '' })
 </script>
 
 <template>
@@ -83,7 +85,7 @@ async function handleLogin() {
         <form class="public-auth-form" @submit.prevent="handleLogin">
           <div class="public-form-group">
             <label for="email">Электронная почта</label>
-            <input id="email" v-model.trim="email" type="email" placeholder="example@mail.ru" autocomplete="username" required />
+            <input id="email" v-model.trim="email" type="email" placeholder="example@mail.ru" autocomplete="username" maxlength="320" required />
           </div>
           <div class="public-form-group">
             <label for="password">Пароль</label>

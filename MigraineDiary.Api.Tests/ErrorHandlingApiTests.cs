@@ -112,6 +112,34 @@ public sealed class ErrorHandlingApiTests
             error.Errors);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/migraine-attacks")]
+    [InlineData("GET", "/api/migraine-attacks/calendar")]
+    [InlineData("GET", "/api/migraine-attacks/statistics")]
+    [InlineData("GET", "/api/medications")]
+    [InlineData("GET", "/api/vital-measurements")]
+    [InlineData("GET", "/api/vital-measurements/statistics")]
+    [InlineData("GET", "/api/data-export")]
+    [InlineData("GET", "/api/symptoms")]
+    [InlineData("GET", "/api/triggers")]
+    [InlineData("POST", "/api/migraine-attacks")]
+    [InlineData("POST", "/api/medications")]
+    [InlineData("POST", "/api/vital-measurements")]
+    [InlineData("PUT", "/api/auth/me")]
+    [InlineData("POST", "/api/auth/change-password")]
+    [InlineData("DELETE", "/api/auth/me")]
+    public async Task ProtectedResource_WithoutToken_ShouldReturnUnauthorized(string method, string uri)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), uri);
+        if (method != "GET")
+            request.Content = JsonContent.Create(new { });
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ApiErrorResponse>();
+        Assert.NotNull(error);
+        Assert.Equal("unauthorized", error.Code);
+    }
+
     [Fact]
     public async Task InvalidCredentials_ShouldReturnUnifiedResponse()
     {

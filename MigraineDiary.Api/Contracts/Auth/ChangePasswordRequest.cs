@@ -11,11 +11,13 @@ public sealed class ChangePasswordRequest
     [MinLength(
         8,
         ErrorMessage = "Пароль должен содержать минимум 8 символов.")]
+    [MaxLength(128, ErrorMessage = "Пароль должен содержать не более 128 символов.")]
     public string NewPassword { get; init; } = string.Empty;
 
     [Required(ErrorMessage = "Подтверждение нового пароля обязательно.")]
     [Compare(
         nameof(NewPassword),
         ErrorMessage = "Новый пароль и подтверждение пароля не совпадают.")]
+    [MaxLength(128, ErrorMessage = "Пароль должен содержать не более 128 символов.")]
     public string ConfirmNewPassword { get; init; } = string.Empty;
 }

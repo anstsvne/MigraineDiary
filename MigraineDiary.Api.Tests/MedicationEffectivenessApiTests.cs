@@ -142,6 +142,41 @@ public sealed class MedicationEffectivenessApiTests
         AssertIntake(Assert.Single(Intakes(await GetAttackAsync(ownerToken, Id(otherAttack)))), foreignId, "DidNotHelp");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Attack_WithAnotherUsersMedication_ShouldReject(bool update)
+    {
+        var token = await LoginNewUserAsync();
+        var otherToken = await LoginNewUserAsync();
+        var foreignMedication = await CreateMedicationAsync(otherToken);
+        var otherAttack = await CreateAttackAsync(otherToken, Intake(foreignMedication, "DidNotHelp"));
+        if (!update)
+        {
+            using var response = await SendAsync(HttpMethod.Post, Attacks, token,
+                AttackBody(Intake(foreignMedication, "Helped")));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using var listResponse = await SendAsync(HttpMethod.Get, Attacks + "?page=1&pageSize=20", token);
+            var list = await ReadAsync(listResponse, HttpStatusCode.OK);
+            Assert.Empty(list.GetProperty("items").EnumerateArray());
+        }
+        else
+        {
+            var medication = await CreateMedicationAsync(token);
+            var attack = await CreateAttackAsync(token, Intake(medication, "Helped"));
+            var originalId = Id(Assert.Single(Intakes(attack)));
+            using var response = await SendAsync(HttpMethod.Put, $"{Attacks}/{Id(attack)}", token,
+                AttackBody(Intake(foreignMedication, "DidNotHelp")));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var stored = Assert.Single(Intakes(await GetAttackAsync(token, Id(attack))));
+            AssertIntake(stored, originalId, "Helped");
+            Assert.Equal(medication, stored.GetProperty("medicationId").GetGuid());
+        }
+        var otherStored = Assert.Single(Intakes(await GetAttackAsync(otherToken, Id(otherAttack))));
+        AssertIntake(otherStored, Id(Assert.Single(Intakes(otherAttack))), "DidNotHelp");
+        Assert.Equal(foreignMedication, otherStored.GetProperty("medicationId").GetGuid());
+    }
+
     [Fact]
     public async Task Update_WithDuplicateIntakeId_ShouldReject()
     {

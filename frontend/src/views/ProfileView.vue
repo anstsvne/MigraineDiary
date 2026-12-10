@@ -106,6 +106,10 @@ async function savePassword(event: Event) {
     passwordError.value = 'Укажите текущий пароль и новый пароль длиной не менее 8 символов.'
     return
   }
+  if (newPassword.value.length > 128 || confirmNewPassword.value.length > 128) {
+    passwordError.value = 'Новый пароль должен содержать не более 128 символов.'
+    return
+  }
   if (newPassword.value !== confirmNewPassword.value) {
     passwordError.value = 'Новый пароль и подтверждение не совпадают.'
     return
@@ -180,12 +184,12 @@ onBeforeUnmount(() => { disposed = true; clearPasswords() })
       </section>
       <section class="panel" aria-labelledby="password-title">
         <h2 id="password-title">Изменение пароля</h2>
-        <p class="muted small">Новый пароль должен содержать минимум 8 символов. После изменения потребуется заново войти в аккаунт.</p>
+        <p class="muted small">Новый пароль должен содержать от 8 до 128 символов. После изменения потребуется заново войти в аккаунт.</p>
         <form class="form password-form" @submit.prevent="savePassword">
           <label for="profile-current-password">Текущий пароль<input id="profile-current-password" name="currentPassword" v-model="currentPassword" type="password" autocomplete="current-password" required :disabled="!!busy" /></label>
           <div class="fields">
-            <label for="profile-new-password">Новый пароль<input id="profile-new-password" name="newPassword" v-model="newPassword" type="password" autocomplete="new-password" minlength="8" required :disabled="!!busy" /></label>
-            <label for="profile-confirm-password">Подтверждение нового пароля<input id="profile-confirm-password" name="confirmNewPassword" v-model="confirmNewPassword" type="password" autocomplete="new-password" minlength="8" required :disabled="!!busy" /></label>
+            <label for="profile-new-password">Новый пароль<input id="profile-new-password" name="newPassword" v-model="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required :disabled="!!busy" /></label>
+            <label for="profile-confirm-password">Подтверждение нового пароля<input id="profile-confirm-password" name="confirmNewPassword" v-model="confirmNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required :disabled="!!busy" /></label>
           </div>
           <p v-if="passwordError" class="error" role="alert">{{ passwordError }}</p>
           <div class="actions"><button class="primary" type="submit" :disabled="!!busy">{{ busy === 'password' ? 'Изменяем…' : 'Изменить пароль' }}</button></div>

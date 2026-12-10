@@ -103,6 +103,20 @@ public sealed class AuthService
             return null;
         }
 
+        if (verificationResult == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            var previousHash = user.PasswordHash;
+            var stamp = user.SecurityStamp;
+            var updatedHash = _passwordHasher.HashPassword(user, request.Password);
+            var updated = await _dbContext.Users
+                .Where(x => x.Id == user.Id && x.PasswordHash == previousHash && x.SecurityStamp == stamp)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.PasswordHash, updatedHash), cancellationToken);
+            if (updated != 1)
+            {
+                return null;
+            }
+        }
+
         var token =
             _jwtTokenService.CreateToken(user);
 
@@ -210,6 +224,8 @@ public sealed class AuthService
             _passwordHasher.HashPassword(
                 user,
                 request.NewPassword);
+
+        user.SecurityStamp = Guid.NewGuid();
 
         await _dbContext.SaveChangesAsync(
             cancellationToken);

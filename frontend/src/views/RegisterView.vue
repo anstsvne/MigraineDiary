@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { register } from '@/api/auth'
 import DiaryIcon from '@/components/diary/DiaryIcon.vue'
 import '@/assets/public-pages.css'
@@ -23,6 +23,11 @@ async function handleRegister() {
     return
   }
 
+  if (password.value.length > 128 || confirmPassword.value.length > 128) {
+    errorMessage.value = 'Пароль должен содержать не более 128 символов.'
+    return
+  }
+
   if (password.value !== confirmPassword.value) {
     errorMessage.value = 'Пароли не совпадают.'
     return
@@ -38,6 +43,8 @@ async function handleRegister() {
       confirmPassword: confirmPassword.value,
     })
 
+    password.value = ''
+    confirmPassword.value = ''
     isRegistered.value = true
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : 'Не удалось зарегистрироваться.'
@@ -45,6 +52,7 @@ async function handleRegister() {
     isLoading.value = false
   }
 }
+onBeforeUnmount(() => { password.value = ''; confirmPassword.value = '' })
 </script>
 
 <template>
@@ -94,11 +102,11 @@ async function handleRegister() {
             </div>
             <div class="public-form-group">
               <label for="password">Пароль</label>
-              <input id="password" v-model="password" type="password" placeholder="Минимум 8 символов" autocomplete="new-password" minlength="8" required />
+              <input id="password" v-model="password" type="password" placeholder="От 8 до 128 символов" autocomplete="new-password" minlength="8" maxlength="128" required />
             </div>
             <div class="public-form-group">
               <label for="confirmPassword">Подтвердите пароль</label>
-              <input id="confirmPassword" v-model="confirmPassword" type="password" placeholder="Повторите пароль" autocomplete="new-password" required />
+              <input id="confirmPassword" v-model="confirmPassword" type="password" placeholder="Повторите пароль" autocomplete="new-password" maxlength="128" required />
             </div>
             <p v-if="errorMessage" class="public-error" role="alert">{{ errorMessage }}</p>
             <button type="submit" class="public-button public-button-primary public-submit" :disabled="isLoading">
